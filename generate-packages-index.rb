@@ -294,6 +294,7 @@ class PackagesIndex
       '    <p class="generated-at">',
       "      Generated #{html(generated_at)}",
       "    </p>",
+      '    <p class="generated-at">&copy; 2014&ndash;2027 JayTeeSF. All rights reserved.</p>',
       "  </footer>",
       "</body>",
       "</html>",
