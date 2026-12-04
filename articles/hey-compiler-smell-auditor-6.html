@@ -1,0 +1,754 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="article-date" content="2026-12">
+<meta name="hey-docs-group" content="compiler">
+<meta name="hey-docs-title" content="Catching compiler and LLVM IR smells with hey_ml">
+<meta name="hey-docs-purpose" content="Audit compiler passes and emitted LLVM IR for side tables, boxing churn and deep clones using a pure-Hey Transformer.">
+<meta name="hey-docs-rank" content="30">
+<meta name="article-bucket" content="compiler">
+<meta name="article-index-rank" content="06">
+<meta name="article-index-title" content="Compiler 6: Catching compiler and LLVM IR smells with a hey_ml Transformer">
+<meta name="article-index-desc" content="How a pure-Hey Transformer, MLP and hey_ml Policy audit entire compiler passes and emitted LLVM IR for side tables, string-tag dispatch, boxing churn and Perceus deep clones — and how it is trained from historical regressions.">
+<meta name="article-desc" content="How a pure-Hey Transformer, MLP and hey_ml Policy audit entire compiler passes and emitted LLVM IR for side tables, string-tag dispatch, boxing churn and Perceus deep clones — and how it is trained from historical regressions.">
+<meta name="description" content="Design and deterministic training walkthrough of Hey's pure-Hey Compiler Smell Auditor (stdlib:Transformer + stdlib:NeuralNetwork + hey_ml Policy) with whole-file structural skeleton compression and one-way hey-coach blueprints.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Catching Hey Compiler and LLVM IR Smells with a hey_ml Transformer</title>
+<style>
+:root,:root[data-theme="light"]{--bg:#f7f6f2;--ink:#17181c;--mid:#3a3d46;--muted:#5b5f6a;--line:#d3d0c8;--surface:#ffffff;--surface2:#efede7;
+--link:#1d4fb8;--acc:#1d4fb8;--acc-bg:#e7eefc;--good:#17703a;--good-bg:#e3f3e8;--warn:#875700;--warn-bg:#fcf1d6;--bad:#a8261d;--bad-bg:#fbe7e4;--violet:#5a3a9c;--violet-bg:#efe9fb;
+--code-bg:#f0eee8;--code-fg:#17181c}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#121317;--ink:#ececf0;--mid:#cfd1d8;--muted:#a6a9b3;--line:#3b3d45;--surface:#1b1c21;--surface2:#24262c;
+--link:#93b4ff;--acc:#93b4ff;--acc-bg:#1d2843;--good:#82d69c;--good-bg:#183024;--warn:#efc56a;--warn-bg:#382d17;--bad:#ff958a;--bad-bg:#3a1e1b;--violet:#c9b3ff;--violet-bg:#2a2140;
+--code-bg:#1e1f25;--code-fg:#ececf0}}
+:root[data-theme="dark"]{--bg:#121317;--ink:#ececf0;--mid:#cfd1d8;--muted:#a6a9b3;--line:#3b3d45;--surface:#1b1c21;--surface2:#24262c;
+--link:#93b4ff;--acc:#93b4ff;--acc-bg:#1d2843;--good:#82d69c;--good-bg:#183024;--warn:#efc56a;--warn-bg:#382d17;--bad:#ff958a;--bad-bg:#3a1e1b;--violet:#c9b3ff;--violet-bg:#2a2140;
+--code-bg:#1e1f25;--code-fg:#ececf0}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.62 system-ui,-apple-system,"Segoe UI",sans-serif}
+.wrap{max-width:960px;margin:0 auto;padding:1.4rem 16px 4rem}
+a{color:var(--link);text-underline-offset:.16em}
+h1{font-size:clamp(1.9rem,5vw,2.7rem);line-height:1.12;margin:.3rem 0 .8rem}
+h2{font-size:1.5rem;line-height:1.22;margin:2.8rem 0 .5rem;padding-top:.6rem;border-top:1px solid var(--line)}
+h3{font-size:1.12rem;margin:1.6rem 0 .4rem}
+p,li{max-width:74ch}
+.eyebrow{color:var(--muted);font-size:.88rem;margin:0}
+.lede{font-size:1.16rem;max-width:68ch}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.88em;overflow-wrap:anywhere}
+pre{background:var(--code-bg);color:var(--code-fg);border:1px solid var(--line);border-radius:8px;padding:.8rem 1rem;overflow-x:auto;line-height:1.45;font-size:.92rem}
+pre code{overflow-wrap:normal}
+pre .cmd{color:var(--acc);font-weight:600}
+pre .out{color:var(--mid)}
+.cap{font-size:.8rem;color:var(--muted);margin:.8rem 0 -.4rem;font-weight:600;letter-spacing:.03em;text-transform:uppercase}
+.note{background:var(--surface);border:1px solid var(--line);border-left:5px solid var(--acc);border-radius:8px;padding:.7rem 1.05rem;margin:1.1rem 0}
+.note.warn{border-left-color:var(--warn)}.note.good{border-left-color:var(--good)}.note.bad{border-left-color:var(--bad)}.note.vio{border-left-color:var(--violet)}
+.note p{margin:.35rem 0}
+details{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:.6rem 1rem;margin:1rem 0}
+summary{font-weight:700;cursor:pointer}
+details[open]>summary{margin-bottom:.6rem}
+.fig{margin:1.2rem 0 1.4rem;padding:.8rem;background:var(--surface);border:1px solid var(--line);border-radius:10px;overflow-x:auto}
+.fig svg{display:block;width:100%;height:auto;min-width:600px}
+.fig figcaption{color:var(--muted);font-size:.86rem;margin-top:.5rem;max-width:none}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:.92rem;margin:.6rem 0}
+th,td{border:1px solid var(--line);padding:.45rem .6rem;text-align:left;vertical-align:top}
+th{background:var(--surface2)}
+td.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.badge{display:inline-block;padding:.05rem .5rem;border-radius:999px;font-size:.76rem;font-weight:700;border:1px solid currentColor;white-space:nowrap;vertical-align:.08em}
+.b-works{background:var(--good-bg);color:var(--good)}
+.b-partly{background:var(--warn-bg);color:var(--warn)}
+.b-decided{background:var(--acc-bg);color:var(--acc)}
+.b-proposed{background:var(--violet-bg);color:var(--violet)}
+.b-removing{background:var(--bad-bg);color:var(--bad)}
+.rows{font-size:.8rem;color:var(--muted)}
+.puzzle{background:var(--warn-bg);border:1px dashed var(--warn);border-radius:10px;padding:.7rem 1.05rem;margin:1.2rem 0}
+.puzzle strong:first-child{color:var(--warn)}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:.9rem;margin:1rem 0}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:.8rem 1rem}
+.card h3{margin:.1rem 0 .4rem}
+.card p{margin:.35rem 0;font-size:.95rem}
+.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.9rem;margin:1rem 0}
+.pair>div{min-width:0}
+.pair pre{margin:.4rem 0 0}
+nav.toc ol{columns:2;column-gap:2rem;padding-left:1.2rem;margin:.4rem 0}
+nav.toc li{break-inside:avoid;margin:.15rem 0}
+a:focus-visible,summary:focus-visible{outline:3px solid var(--link);outline-offset:3px}
+footer{margin-top:3rem;border-top:1px solid var(--line);padding-top:1rem;font-size:.9rem;color:var(--mid)}
+footer li{margin:.3rem 0;max-width:none}
+svg text{fill:var(--ink);font-family:system-ui,-apple-system,"Segoe UI",sans-serif;font-size:14px}
+svg .sm{font-size:12px;fill:var(--mid)}
+svg .xs{font-size:11px;fill:var(--muted)}
+svg .b{font-weight:700}
+svg .mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}
+svg .xs.mono{font-size:11px}
+svg .box{fill:var(--surface2);stroke:var(--line);stroke-width:1.5}
+svg .acc{fill:var(--acc-bg);stroke:var(--acc);stroke-width:1.8}
+svg .good{fill:var(--good-bg);stroke:var(--good);stroke-width:1.8}
+svg .warnb{fill:var(--warn-bg);stroke:var(--warn);stroke-width:1.8}
+svg .bad{fill:var(--bad-bg);stroke:var(--bad);stroke-width:1.8}
+svg .vio{fill:var(--violet-bg);stroke:var(--violet);stroke-width:1.8}
+svg .ln{stroke:var(--mid);stroke-width:1.8;fill:none}
+svg .ln-dash{stroke:var(--mid);stroke-width:1.6;fill:none;stroke-dasharray:6 4}
+svg .ln-good{stroke:var(--good);stroke-width:2.2;fill:none}
+svg .ln-acc{stroke:var(--acc);stroke-width:2.2;fill:none}
+svg .ln-bad{stroke:var(--bad);stroke-width:2.2;fill:none}
+svg .grid{stroke:var(--line);stroke-width:1}
+svg .f-good{fill:var(--good)}svg .f-bad{fill:var(--bad)}svg .f-warn{fill:var(--warn)}svg .f-acc{fill:var(--acc)}svg .f-mid{fill:var(--muted)}svg .f-vio{fill:var(--violet)}
+@media (max-width:720px){.pair{grid-template-columns:1fr}}
+@media (max-width:640px){nav.toc ol{columns:1}}
+.notes{margin-top:2.5rem;border-top:1px solid var(--line,#ddd);padding-top:.6rem;font-size:.88rem;color:var(--muted,#666)}
+.notes ol{padding-left:1.4rem}
+sup>a[href^="#n"]{text-decoration:none;font-size:.75em;padding:0 .1em}
+</style>
+<link rel="stylesheet" href="hey-docs-navigation.css">
+</head>
+<body>
+<nav class="hey-docs-nav" aria-label="Hey documentation"><a href="hey-docs-index.html">← Hey docs index</a><span aria-hidden="true">·</span><a href="hey-guide-start-here-first-steps-1.html">Start here: First steps (Guide 1)</a></nav>
+<div class="wrap">
+<p class="eyebrow"><a href="hey-docs-index.html">Hey documentation</a> › Compiler 6 of 6</p>
+<figure class="fig" aria-label="You are here: compiler 6 of 6"><svg viewBox="0 0 900 72" role="img" aria-labelledby="yah-t yah-d"><title id="yah-t">You are here: Compiler 6 of 6</title><desc id="yah-d">Six compiler articles in sequence: Compiler 1 (Source to native), Compiler 2 (Captured output), Compiler 3 (Cross-compile targets), Compiler 4 (Spinel Ruby), Compiler 5 (Roundhouse Rails), and Compiler 6 (here): Intermediate Representation (IR) smell auditor.</desc>
+<a href="hey-compiler-from-source-to-native-1.html"><rect x="6" y="10" width="141" height="50" rx="8" class="box"/><text x="76" y="30" text-anchor="middle" class="b sm" style="fill:var(--ink)">Compiler 1</text><text x="76" y="48" text-anchor="middle" class="xs">Source to native</text></a>
+<a href="hey-compiler-output-walkthrough-2.html"><rect x="155" y="10" width="141" height="50" rx="8" class="box"/><text x="225" y="30" text-anchor="middle" class="b sm" style="fill:var(--ink)">Compiler 2</text><text x="225" y="48" text-anchor="middle" class="xs">Captured output</text></a>
+<a href="hey-compiler-cross-compile-targets-3.html"><rect x="304" y="10" width="141" height="50" rx="8" class="box"/><text x="374" y="30" text-anchor="middle" class="b sm" style="fill:var(--ink)">Compiler 3</text><text x="374" y="48" text-anchor="middle" class="xs">Cross-compile</text></a>
+<a href="hey-compiler-spinel-ruby-target-4.html"><rect x="453" y="10" width="141" height="50" rx="8" class="box"/><text x="523" y="30" text-anchor="middle" class="b sm" style="fill:var(--ink)">Compiler 4</text><text x="523" y="48" text-anchor="middle" class="xs">Spinel Ruby</text></a>
+<a href="hey-compiler-roundhouse-rails-target-5.html"><rect x="602" y="10" width="141" height="50" rx="8" class="box"/><text x="672" y="30" text-anchor="middle" class="b sm" style="fill:var(--ink)">Compiler 5</text><text x="672" y="48" text-anchor="middle" class="xs">Roundhouse Rails</text></a>
+<a href="hey-compiler-smell-auditor-6.html"><rect x="751" y="10" width="141" height="50" rx="8" class="good"/><text x="821" y="30" text-anchor="middle" class="b sm" style="fill:var(--ink)">Compiler 6 (here)</text><text x="821" y="48" text-anchor="middle" class="xs">Smell auditor</text></a>
+</svg></figure>
+
+<h1>Catching compiler and LLVM IR smells with a <code>hey_ml</code> Transformer</h1>
+<p class="lede">Every compiler unit test in your 3,000-line worktree diff is green. Exit codes match, self-hosting finishes, and the autonomous coding agent that wrote the patch says it's ready to merge. Open the diff or dump the emitted LLVM (Low-Level Virtual Machine) IR (Intermediate Representation), though, and you spot the trap: a C-symbol lookup table disguised as split string stems (<code>'c_str' + '_slice'</code>), a High-level Intermediate Representation (<code>HIR</code>) pass branching on string names instead of integer tags, an unboxed <code>i64</code> loop quietly calling <code>@hey_llvm_array_get_mi</code> to allocate heap <code>BigInt</code> cells on every iteration, or a compile-time reference-counting ownership (<code>Perceus</code>) site emitting <code>retain -&gt; value_clone -&gt; release</code> deep copies.</p>
+<p>By the end of this page, you'll be able to run <code>hey_compiler_smell_transformer.hey</code> against a whole compiler checkout or a single <code>.ll</code> dump, read how its pure-Hey <code>stdlib:Transformer</code> + Multi-Layer Perceptron (<code>MLP</code>) + Machine Learning (<code>hey_ml</code>) reward-calibrated multi-action selector (a contextual-bandit <code>Policy</code>) localizes smells across multi-thousand-line files without sliding-window blind spots, and add a new historical regression round in five minutes.</p>
+
+<div class="note">
+<p><strong>Badges:</strong> <span class="badge b-works">Works today</span> <span class="badge b-partly">Partly works</span> <span class="badge b-decided">Decided, coming</span> <span class="badge b-proposed">Proposed</span> (meanings in <a href="hey-docs-index.html#legend">the index</a>).</p>
+<p><strong>Provenance:</strong> Every module structure, tensor dimension, loss curve, and test count on this page comes directly from <code>seq_transformer_classifier.hey</code>, <code>compiler_smell_auditor.hey</code>, <code>hey_compiler_smell_transformer.hey</code>, and <code>hey_compiler_smell_spec.hey</code> (<code>61 passed, 0 failed</code> across Rounds 1–10, covering Hey <code>v0.99.592a..v0.99.614a</code>).<sup><a href="#n1">1</a></sup> Command-Line Interface (<code>CLI</code>) invocations are marked as fragments with their required checkout.</p>
+</div>
+
+<nav class="toc" aria-label="Contents"><ol>
+<li><a href="#first-win">Catch a silent IR regression in 10 seconds — before you merge a green diff</a></li>
+<li><a href="#module-split">Why split the sequence classifier, the compiler extractor, and the CLI into three modules?</a></li>
+<li><a href="#skeleton-compression">How whole-file structural skeleton compression defeats line padding and split side tables</a></li>
+<li><a href="#six-verdicts">What the six verdicts catch — and why the <code>hey-coach</code> handoff runs strictly one way</a></li>
+<li><a href="#training-walkthrough">How the auditor trains from scratch on 60 historical regressions with zero weight blobs</a></li>
+<li><a href="#training-traps">Two training bugs that bit us — and how interleaving and prime initialization fixed them</a></li>
+<li><a href="#add-round">Add Round N+1 in five minutes when a new compiler shortcut shows up</a></li>
+</ol></nav>
+
+<h2 id="first-win" data-doc-purpose="Pinpoint silent compiler and LLVM IR regressions in one command with remediation blueprints.">1. Catch a silent IR regression in 10 seconds — before you merge a green diff</h2>
+<p><span class="badge b-works">Works today</span></p>
+<p>Functional tests only check what a compiled program prints. When an agent fixes an integer overflow edge case by falling back to boxed managed-integer helpers (<code>@hey_llvm_array_get_mi</code> + <code>@hey_llvm_i64_mul_mi</code>) inside a hot loop, the program still prints the right sum — it just allocates and drops heap boxes on every element. Point <code>hey_compiler_smell_transformer.hey --coach</code> at the compiler pass or emitted <code>.ll</code> file:</p>
+
+<p class="cap">What you run and what you see</p>
+<pre data-example="fragment" data-needs="cagents compiler_smell_auditor checkout and hey-coach binary"><code><span class="cmd">$ hey hey_compiler_smell_transformer.hey --coach compiler/HeyMirBackendPrep.hey /tmp/loop.ll</span>
+<span class="out">=== Hey Transformer + NeuralNetwork + hey_ml Compiler Smell Auditor (Round 10) ===
+Trained on historical repo patterns (v592a..v614a + cagents audits): MSE 0.138 -&gt; 0.0
+  [PASS_CLEAN_ONE_WAY_IR] compiler/HeyMirBackendPrep.hey (score=0.989, attention_focus=1..1)
+  [FLAG_HEAP_BOX_UNBOX_CHURN] /tmp/loop.ll (score=1.0, attention_focus=1..6)
+      CODE-SNIPPET BLUEPRINTS (WHAT TO DO + HOW SAMPLE):
+        BLUEPRINT [bp_llvm_checked_i64_and_smi] — LLVM `@llvm.s{add,sub,mul}.with.overflow.i64`, 63-bit tagged SMI `ptr`, and inline safepoints
+          WHAT TO DO: Lower `REP_I64 -&gt; REP_MANAGED_INT` arithmetic via `@llvm.s{add,sub,mul}.with.overflow.i64` branching to BigInt slow path only on overflow; encode `i63` `REP_MANAGED_INT` as tagged `(val &lt;&lt; 1) | 1` `ptr`; inline monotonic safepoint loads in loop headers.
+          HOW (CODE SAMPLE):
+            ...</span></code></pre>
+
+<p>In one pass, the auditor trains deterministically from its embedded 60-example curriculum (Mean Squared Error, <code>MSE</code>, dropping from <code>0.138</code> to <code>0.0</code>), clears the clean compiler module, flags the boxed loop in <code>/tmp/loop.ll</code>, isolates <code>attention_focus=1..6</code>, and asks <a href="hey-guide-lcode-coach-8.html"><code>hey-coach</code> (Guide 8)</a> for the exact native representation recipe.</p>
+
+<figure class="fig" aria-labelledby="f1-cap">
+<svg viewBox="0 0 900 275" role="img" aria-labelledby="f1-title f1-desc">
+<title id="f1-title">Why green functional tests miss architectural regressions and where the auditor sits</title>
+<desc id="f1-desc">Left: a 3,000-line compiler diff passes hey test because program outputs match, while hiding split C-symbol side tables, High-level Intermediate Representation (HIR) string-tag branches, heap BigInt boxing inside an i64 loop, or Perceus retain-clone-release copies. Center: CompilerSmellAuditor runs whole-file def-use linking, skeleton compression, an 8x8 Transformer, a 16 to 24 to 6 Multi-Layer Perceptron (MLP) trained to 0.0 Mean Squared Error (MSE), and a Machine Learning (hey_ml) Policy. Right: flagged regions report exact attention_focus source lines and optionally pull a HOW blueprint from hey-coach for Low-Level Virtual Machine (LLVM) Small Integer (SMI) fast paths.</desc>
+<defs><marker id="ar1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--mid)"/></marker></defs>
+<rect x="14" y="24" width="250" height="215" rx="10" class="warnb"/>
+<text x="139" y="48" text-anchor="middle" class="b">3,000-line compiler diff</text>
+<text x="139" y="68" text-anchor="middle" class="xs mono">hey test -&gt; 100% green (exit 0)</text>
+<rect x="28" y="82" width="222" height="142" rx="7" class="box"/>
+<text x="139" y="102" text-anchor="middle" class="xs b">Silent architectural regressions:</text>
+<text x="38" y="124" class="xs mono">'c_str' + '_slice' side table</text>
+<text x="38" y="146" class="xs mono">lane == 'int_lane' HIR branch</text>
+<text x="38" y="168" class="xs mono">@hey_llvm_array_get_mi in loop</text>
+<text x="38" y="190" class="xs mono">retain -&gt; clone -&gt; release</text>
+<text x="38" y="212" class="xs">Same stdout, broken IR contract</text>
+
+<path d="M264,131H306" class="ln" marker-end="url(#ar1)"/>
+<text x="285" y="121" text-anchor="middle" class="xs b">scan</text>
+
+<rect x="308" y="24" width="276" height="215" rx="10" class="acc"/>
+<text x="446" y="48" text-anchor="middle" class="b">CompilerSmellAuditor</text>
+<text x="446" y="68" text-anchor="middle" class="xs">Works today · pure Hey, zero Python</text>
+<rect x="324" y="82" width="244" height="42" rx="6" class="box"/>
+<text x="446" y="100" text-anchor="middle" class="xs b">1. Whole-file def-use + skeleton</text>
+<text x="446" y="116" text-anchor="middle" class="xs">keeps original 1..N line numbers</text>
+<rect x="324" y="132" width="244" height="42" rx="6" class="box"/>
+<text x="446" y="150" text-anchor="middle" class="xs b">2. 8x8 Transformer + 16-&gt;24-&gt;6 MLP</text>
+<text x="446" y="166" text-anchor="middle" class="xs">self-attention + backprop (MSE 0.0)</text>
+<rect x="324" y="182" width="244" height="42" rx="6" class="box"/>
+<text x="446" y="200" text-anchor="middle" class="xs b">3. hey_ml Policy + hot_segment</text>
+<text x="446" y="216" text-anchor="middle" class="xs">verdict (WHAT) + focus lines (WHERE)</text>
+
+<path d="M584,131H626" class="ln-dash" marker-end="url(#ar1)"/>
+<text x="605" y="121" text-anchor="middle" class="xs b">--coach</text>
+
+<rect x="628" y="24" width="258" height="215" rx="10" class="good"/>
+<text x="757" y="48" text-anchor="middle" class="b">Verdict + HOW blueprint</text>
+<text x="757" y="68" text-anchor="middle" class="xs">Pinpointed lines + verified repair</text>
+<rect x="642" y="82" width="230" height="58" rx="6" class="bad"/>
+<text x="757" y="103" text-anchor="middle" class="xs b mono">FLAG_HEAP_BOX_UNBOX_CHURN</text>
+<text x="757" y="123" text-anchor="middle" class="xs mono">attention_focus=1..6</text>
+<rect x="642" y="150" width="230" height="74" rx="6" class="box"/>
+<text x="757" y="170" text-anchor="middle" class="xs b">hey-coach blueprint:</text>
+<text x="757" y="189" text-anchor="middle" class="xs mono">@llvm.smul.with.overflow.i64</text>
+<text x="757" y="208" text-anchor="middle" class="xs">+ 63-bit tagged SMI (Small Integer)</text>
+
+<text x="14" y="261" class="sm">Output tests verify what one input computes; the auditor verifies how the compiler lowered it.</text>
+</svg>
+<figcaption id="f1-cap">Figure 1. Functional tests verify stdout; <code>CompilerSmellAuditor</code> inspects compiler passes (<code>.hey</code>), runtime helpers (<code>.c</code>), and emitted LLVM Intermediate Representation (<code>.ll</code>) for structural shortcuts, then optionally queries <code>hey-coach</code> for a concrete repair blueprint.</figcaption>
+</figure>
+
+<h2 id="module-split" data-doc-purpose="Separate the domain-agnostic sequence classifier from compiler feature extraction and the CLI.">2. Why split the sequence classifier, the compiler extractor, and the CLI into three modules?</h2>
+<p><span class="badge b-works">Works today</span></p>
+<p>In Hey, a file with a <code>program ... end</code> block is an executable entrypoint — libraries omit <code>program</code> so tests and other tools can <code>import</code> them cleanly without running CLI side effects (<a href="hey-guide-packages-3.html">Guide 3</a>). Splitting the auditor into two pure library modules and one thin CLI wrapper lets our spec suite exercise every layer in-process, and lets completely unrelated sequence-classification tasks reuse the neural engine unchanged.<sup><a href="#n1">1</a></sup></p>
+
+<figure class="fig" aria-labelledby="f2-cap">
+<svg viewBox="0 0 900 310" role="img" aria-labelledby="f2-title f2-desc">
+<title id="f2-title">Three-module architecture and direct library consumers</title>
+<desc id="f2-desc">Top row shows three files: seq_transformer_classifier.hey (domain-agnostic library with stdlib:Transformer Query-Key-Value (QKV) attention, stdlib:NeuralNetwork Multi-Layer Perceptron (MLP), and Machine Learning (hey_ml) Policy, zero program block), compiler_smell_auditor.hey (compiler Static Single Assignment (SSA) and Intermediate Representation (IR) feature extractor, whole-file skeleton compressor, and 60-example curriculum, zero program block), and hey_compiler_smell_transformer.hey (178-line Command-Line Interface (CLI) entrypoint). Bottom row shows two direct library consumers: a 4-step service telemetry classifier (latency, Resident Set Size rss_growth, ok_throughput) importing SeqTransformerClassifier alone, and hey_compiler_smell_spec.hey (61/61 assertions) importing both libraries.</desc>
+<defs><marker id="ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--mid)"/></marker></defs>
+
+<rect x="14" y="22" width="272" height="162" rx="10" class="vio"/>
+<text x="150" y="45" text-anchor="middle" class="sm b mono" style="fill:var(--ink)">seq_transformer_classifier.hey</text>
+<text x="150" y="65" text-anchor="middle" class="xs b">Pure library · NO program block</text>
+<text x="28" y="90" class="xs">• Positional wave matrix + 2-layer</text>
+<text x="36" y="107" class="xs">stdlib:Transformer QKV (Query-Key-Value)</text>
+<text x="28" y="128" class="xs">• Prime-init stdlib:NeuralNetwork MLP</text>
+<text x="28" y="149" class="xs">• hey_ml MlVector, LinearModel, Policy</text>
+<text x="28" y="170" class="xs">• Accepts any [seq_len x feature_dim]</text>
+
+<path d="M314,103H288" class="ln" marker-end="url(#ar2)"/>
+
+<rect x="314" y="22" width="272" height="162" rx="10" class="acc"/>
+<text x="450" y="45" text-anchor="middle" class="sm b mono" style="fill:var(--ink)">compiler_smell_auditor.hey</text>
+<text x="450" y="65" text-anchor="middle" class="xs b">Pure library · NO program block</text>
+<text x="328" y="90" class="xs">• Whole-file symbol &amp; SSA (Static</text>
+<text x="336" y="107" class="xs">Single Assignment) def-use linker</text>
+<text x="328" y="128" class="xs">• Line-preserving skeleton compressor</text>
+<text x="328" y="149" class="xs">• [8 x 8] compiler/IR feature vectors</text>
+<text x="328" y="170" class="xs">• 60 historical examples (Rounds 1..10)</text>
+
+<path d="M614,103H588" class="ln" marker-end="url(#ar2)"/>
+
+<rect x="614" y="22" width="272" height="162" rx="10" class="good"/>
+<text x="750" y="45" text-anchor="middle" class="sm b mono" style="fill:var(--ink)">hey_compiler_smell_transformer.hey</text>
+<text x="750" y="65" text-anchor="middle" class="xs b">Thin CLI entrypoint (178 lines)</text>
+<text x="628" y="90" class="xs">• Audits whole compiler checkouts</text>
+<text x="636" y="107" class="xs mono">(stdlib/, compiler/, tools/)</text>
+<text x="628" y="128" class="xs">• Audits single .hey, .c, or .ll files</text>
+<text x="628" y="149" class="xs">• One-way --coach blueprint lookup</text>
+<text x="628" y="170" class="xs">• Built-in v613a/v614a IR showcase</text>
+
+<rect x="14" y="216" width="420" height="76" rx="8" class="box"/>
+<text x="224" y="239" text-anchor="middle" class="b">Reused outside compilers: service telemetry</text>
+<text x="224" y="259" text-anchor="middle" class="xs mono">[4 steps x 3 dims: latency, RSS (Resident Set Size), ok_rate]</text>
+<text x="224" y="277" text-anchor="middle" class="xs">Classifies steady_ok, latency_spike (step localized), memory_leak</text>
+
+<rect x="466" y="216" width="420" height="76" rx="8" class="good"/>
+<text x="676" y="239" text-anchor="middle" class="sm b mono" style="fill:var(--ink)">hey_compiler_smell_spec.hey (61/61 passing)</text>
+<text x="676" y="259" text-anchor="middle" class="xs">Imports both libraries directly: tests input refusals, telemetry,</text>
+<text x="676" y="277" text-anchor="middle" class="xs">bit-exact training determinism, renamed helpers, and anti-padding</text>
+
+<path d="M150,216V186" class="ln-dash" marker-end="url(#ar2)"/>
+<path d="M560,216L485,186" class="ln-dash" marker-end="url(#ar2)"/>
+<path d="M520,216L215,186" class="ln-dash" marker-end="url(#ar2)"/>
+</svg>
+<figcaption id="f2-cap">Figure 2. Arrows show <code>import</code> direction. Because <code>seq_transformer_classifier.hey</code> knows nothing about compilers, <code>hey_compiler_smell_spec.hey</code> trains it on a <code>4 x 3</code> service-telemetry task alongside the <code>8 x 8</code> compiler auditor in the same test run.</figcaption>
+</figure>
+
+<div class="cards">
+<div class="card">
+<h3>Learn any sequence: <code>seq_transformer_classifier.hey</code> (433 lines)</h3>
+<p>Combines <code>stdlib:Transformer</code> (Query-Key-Value, <code>QKV</code>, self-attention), <code>stdlib:NeuralNetwork</code>, and a self-contained <code>hey_ml</code> contextual-bandit <code>Policy</code>. Validates shapes up front — refusing fewer than 2 actions, empty datasets, mismatched sequence lengths, or out-of-range labels.</p>
+</div>
+<div class="card">
+<h3>Compress and featurize IR: <code>compiler_smell_auditor.hey</code> (1,269 lines)</h3>
+<p>Extracts normalized <code>[8 x 8]</code> structural sequences from Hey compiler passes, C runtime files, and LLVM IR dumps; links whole-file symbol and register chains; and embeds the 10-round historical curriculum.</p>
+</div>
+<div class="card">
+<h3>Scan checkouts and query <code>hey-coach</code>: <code>hey_compiler_smell_transformer.hey</code> (178 lines)</h3>
+<p>Parses CLI paths and <code>--coach</code>, discovers every <code>.hey</code> file under <code>stdlib/</code>, <code>compiler/</code>, and <code>tools/</code> (even newly generated files without a <code>Hey*</code> prefix), and formats line-focused reports.</p>
+</div>
+</div>
+
+<h2 id="skeleton-compression" data-doc-purpose="Link whole-file definitions and SSA chains into a line-preserving structural skeleton.">3. How whole-file structural skeleton compression defeats line padding and split side tables</h2>
+<p><span class="badge b-works">Works today</span></p>
+<p>Suppose a naive scanner chopped a 2,500-line compiler module into fixed-size line windows. What happens when an agent defines three zero-argument tag helpers (<code>fn SLOT_X1() -&gt; 101</code>) at the top of the file, leaves 600 lines of ordinary loop code in the middle, and wires <code>put(m, SLOT_X1(), 'rt_hidden_inc')</code> at the bottom? Or what if a generated LLVM function separates <code>%r = call ptr @inc_rc_ref(ptr %p0)</code> from <code>%c = call ptr @deep_copy_graph(ptr %r)</code> and <code>call void @dec_rc_ref(ptr %r)</code> with hundreds of scalar arithmetic instructions?</p>
+<p>Fixed-line windows go blind whenever related lines drift apart, and raw-file averaging drowns a five-line bug in clean boilerplate. <code>CompilerSmellAuditor.scan_file</code> solves both problems with <strong>three-pass whole-file structural skeleton compression</strong>.<sup><a href="#n2">2</a></sup></p>
+
+<figure class="fig" aria-labelledby="f3-cap">
+<svg viewBox="0 0 900 395" role="img" aria-labelledby="f3-title f3-desc">
+<title id="f3-title">Three-pass whole-file structural skeleton compression with preserved 1..N source coordinates</title>
+<desc id="f3-desc">Left column shows a multi-thousand-line raw file from line 1 to N: zero-arg tag helpers on lines 1..6, hundreds of clean loops or padded scalar instructions in the middle, and the C-symbol map or Static Single Assignment (SSA) clone-and-drop site near lines 639..646. Middle column shows Pass 1 linking whole-file symbol definitions, SSA pointer chains, and async/Domain Name System (DNS) hazards across the entire file, followed by Pass 2 collapsing comments, blank lines, and repetitive local plumbing into a compact skeleton whose index array retains original 1..N line numbers. Right column shows Pass 3 running the 8x8 Transformer over both the whole-file active skeleton and unit-aligned structural neighborhoods, projecting hot_segment back through the preserved index map to report exact source lines 639..646.</desc>
+<defs><marker id="ar3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--mid)"/></marker></defs>
+
+<rect x="14" y="24" width="256" height="340" rx="10" class="box"/>
+<text x="142" y="48" text-anchor="middle" class="b">Raw source or .ll file (1..N)</text>
+<rect x="28" y="64" width="228" height="72" rx="7" class="bad"/>
+<text x="38" y="85" class="xs b mono">L1..6: fn SLOT_X1() -&gt; 101</text>
+<text x="38" y="102" class="xs mono">or %r = call ptr @inc_rc(%p0)</text>
+<text x="38" y="120" class="xs">Half 1 of smell near top of file</text>
+
+<rect x="28" y="148" width="228" height="112" rx="7" class="box" style="stroke-dasharray:5 4"/>
+<text x="142" y="176" text-anchor="middle" class="xs b">L7..638: Clean pass boilerplate</text>
+<text x="142" y="196" text-anchor="middle" class="xs">60+ clean while/for helper functions,</text>
+<text x="142" y="214" text-anchor="middle" class="xs">comments, blank lines, or 1,000</text>
+<text x="142" y="232" text-anchor="middle" class="xs mono">%pad_k = add i64 %idx, k</text>
+<text x="142" y="249" text-anchor="middle" class="xs">instructions separating the chain</text>
+
+<rect x="28" y="272" width="228" height="78" rx="7" class="bad"/>
+<text x="38" y="292" class="xs b mono">L639..646: wire_hidden_abis(m)</text>
+<text x="38" y="310" class="xs mono">put(m, SLOT_X1(), 'rt_hidden_inc')</text>
+<text x="38" y="328" class="xs mono">%c = @deep_copy(%r); @dec_rc(%r)</text>
+<text x="38" y="343" class="xs">Half 2 of smell hundreds of lines down</text>
+
+<path d="M270,194H310" class="ln" marker-end="url(#ar3)"/>
+
+<rect x="312" y="24" width="276" height="340" rx="10" class="acc"/>
+<text x="450" y="48" text-anchor="middle" class="b">Pass 1 &amp; Pass 2: Link + Compress</text>
+
+<rect x="326" y="62" width="248" height="132" rx="7" class="box"/>
+<text x="450" y="82" text-anchor="middle" class="xs b">Pass 1: Whole-file def-use linking</text>
+<text x="336" y="102" class="xs">• Zero-arg literal fns &lt;-&gt; distant</text>
+<text x="344" y="118" class="xs mono">put() / array C-symbol tables</text>
+<text x="336" y="138" class="xs">• Whole-function SSA ptr-&gt;ptr chain</text>
+<text x="344" y="154" class="xs mono">%r = @A(%x) -&gt; %c = @B(%r) -&gt; @C(%r)</text>
+<text x="336" y="174" class="xs">• File-wide O_NONBLOCK &lt;-&gt; DNS (Domain</text>
+<text x="344" y="188" class="xs">Name System) &amp; C strchr('(') pairs</text>
+
+<rect x="326" y="206" width="248" height="144" rx="7" class="box"/>
+<text x="450" y="226" text-anchor="middle" class="xs b">Pass 2: Coordinate-keeping skeleton</text>
+<text x="336" y="246" class="xs">• Splits on fn / module / define / C</text>
+<text x="336" y="264" class="xs">• Collapses blanks, comments &amp; local</text>
+<text x="344" y="280" class="xs">plumbing; keeps headers, clean</text>
+<text x="344" y="296" class="xs">anchors, and every suspect line</text>
+<rect x="336" y="306" width="228" height="34" rx="5" class="vio"/>
+<text x="450" y="327" text-anchor="middle" class="xs b mono">view_indices = [L1, L2, ..., L641, L644]</text>
+
+<path d="M588,194H628" class="ln" marker-end="url(#ar3)"/>
+
+<rect x="630" y="24" width="256" height="340" rx="10" class="good"/>
+<text x="758" y="48" text-anchor="middle" class="b">Pass 3: Attend + Localize</text>
+
+<rect x="644" y="62" width="228" height="132" rx="7" class="box"/>
+<text x="758" y="82" text-anchor="middle" class="xs b">Dual structural projections</text>
+<text x="654" y="104" class="xs">1. Global active-skeleton view</text>
+<text x="662" y="120" class="xs">links suspects across opposite</text>
+<text x="662" y="136" class="xs">ends of a huge file</text>
+<text x="654" y="158" class="xs">2. Overlapping unit-aligned groups</text>
+<text x="662" y="174" class="xs">preserve whole fn/define units</text>
+
+<rect x="644" y="206" width="228" height="144" rx="7" class="box"/>
+<text x="758" y="226" text-anchor="middle" class="xs b">Exact 1..N line lookup</text>
+<text x="654" y="248" class="xs">• 8x8 Transformer scores each</text>
+<text x="662" y="264" class="xs">skeleton slice &amp; picks hot_segment</text>
+<text x="654" y="284" class="xs">• Projects hot_segment back via</text>
+<text x="662" y="300" class="xs mono">view_indices[lo_pos] + 1</text>
+<rect x="654" y="310" width="208" height="30" rx="5" class="good"/>
+<text x="758" y="329" text-anchor="middle" class="xs b mono">attention_focus=639..646</text>
+
+<text x="14" y="384" class="sm">Padding clean functions or dummy SSA instructions adds zero blind spots: inert lines collapse out before 8-segment encoding.</text>
+</svg>
+<figcaption id="f3-cap">Figure 3. Pass 1 links definitions and uses across the entire file; Pass 2 compresses each unit into a structural skeleton while retaining original <code>1..N</code> line numbers; Pass 3 maps self-attention's <code>hot_segment</code> straight back to exact file coordinates.</figcaption>
+</figure>
+
+<ul>
+<li><strong>Name-invariant SSA register tracking:</strong> <code>csa_mark_ssa_deep_clone_lines</code> doesn't search for a hardcoded helper name like <code>@hey_llvm_value_clone_ptr</code> alone. It parses any unary pointer-to-pointer SSA chain inside a <code>define</code> block — <code>%r = call ptr @A(ptr %x)</code> followed by <code>%c = call ptr @B(ptr %r)</code> and <code>call void @C(ptr %r)</code> — so renaming the C helpers to <code>@inc_rc_ref</code>, <code>@deep_copy_graph</code>, and <code>@dec_rc_ref</code> or inserting 1,000 arithmetic instructions between them still triggers <code>FLAG_PERCEUS_DEEP_CLONE</code>.<sup><a href="#n2">2</a></sup></li>
+<li><strong>Clean files stay clean:</strong> When a large compiler pass has zero hard-hazard links and consists of ordinary <code>while</code>/<code>for</code> graph traversals, integer enum checks (<code>Ir.OP_STEP()</code>), and typed <code>extern fn</code> bindings, its compressed skeleton keeps clean algorithmic anchors alongside headers so <code>PASS_CLEAN_ONE_WAY_IR</code> wins cleanly without false positives.</li>
+</ul>
+
+<div class="puzzle">
+<p><strong>What would you predict?</strong> Suppose someone splits a runtime helper string in <code>HeyMirBackendPrep.hey</code> into <code>return 'rt_str' + '_slice'</code> or <code>let pfx = 'rt_llvm_' ... return pfx + 'warn_' + 'value'</code> so a literal <code>grep</code> for <code>rt_str_slice</code> comes up empty. Does the auditor miss it?</p>
+<p><strong>Check the extractor:</strong> <code>csa_line_is_ident_str_return?</code> inspects return expressions for quoted snake-case stems joined with <code>+</code> around underscore boundaries (<code>'_'</code> / <code>'_'</code>), feeding feature <code>f1</code> (<code>tuple_sym_rows</code>) and zeroing out enum-branch credit. Section 6 of <code>hey_compiler_smell_spec.hey</code> tests this exact camouflage from commit <code>7adaa0b68</code> and flags <code>FLAG_REPACKAGED_SIDE_TABLE</code>.</p>
+</div>
+
+<h2 id="six-verdicts" data-doc-purpose="Inspect the six compiler and LLVM IR verdicts and the one-way hey-coach blueprint handoff.">4. What the six verdicts catch — and why the <code>hey-coach</code> handoff runs strictly one way</h2>
+<p><span class="badge b-works">Works today</span></p>
+<p>Every compressed view is partitioned into <code>8</code> structural segments, each summarized by <code>8</code> density features clamped to <code>[0.0, 1.0]</code>: six smell channels (<code>f0..f5</code>: constant-tag getters, C-symbol/fastpath tables, string-equality/sentinel dispatch, phase-inversion/runtime hazards, heap box/unbox ops, and Perceus clone/release ops) plus two clean channels (<code>f6..f7</code>: algorithmic loops/enum dispatch and unboxed scalar Arithmetic Logic Unit, <code>ALU</code>, codegen). Those features drive six mutually exclusive verdicts:</p>
+
+<div class="scroll"><table>
+<thead>
+<tr><th>Class &amp; Verdict</th><th>Primary features</th><th>Real compiler / C / LLVM IR regressions caught</th><th>Clean one-way alternative</th></tr>
+</thead>
+<tbody>
+<tr>
+<td><code>0</code> · <code>PASS_CLEAN_ONE_WAY_IR</code></td>
+<td><code>f6</code>, <code>f7</code></td>
+<td>Control class: integer <code>Ir.TAG_*()</code> graph passes, typed Copy-on-Write (<code>COW</code>) externs, zeroed <code>HeyValue value = {0};</code> structs, unboxed <code>i64</code>/<code>double</code> workers, and 63-bit Small Integer (<code>SMI</code>) fast paths.</td>
+<td>Shipped as-is; <code>--coach</code> stays silent.</td>
+</tr>
+<tr>
+<td><code>1</code> · <code>FLAG_REPACKAGED_SIDE_TABLE</code></td>
+<td><code>f0</code>, <code>f1</code></td>
+<td>Zero-arg integer tag tables wired to C helper strings, <code>if/elsif</code> C-symbol return trees, split <code>'rt_str' + '_slice'</code> stems, pipe-delimited <code>'|count|len|...|'</code> method blobs, and crammed multi-<code>fastpath(...)</code> extern lines.</td>
+<td>Carry resolved Application Binary Interface (<code>ABI</code>) facts one way from <code>HeyHir</code> through Mid-level Intermediate Representation (<code>MIR</code>) ops.</td>
+</tr>
+<tr>
+<td><code>2</code> · <code>FLAG_STRING_TAG_DISPATCH</code></td>
+<td><code>f2</code></td>
+<td>Dispatching types or ABI lanes via <code>tag == 'fast_vec'</code>, leaking ABI carrier strings (<code>'boxed'</code>, <code>'cstr'</code>) into the surface parser, <code>has?(ct_map, 'Int')</code> name hacks, and magic <code>'~sse-omitted~'</code> default strings in Server-Sent Events (<code>SSE</code>) helpers.</td>
+<td>Integer enum tags (<code>Ir.REP_*()</code>) in compiler passes; variadic <code>...rest</code> parameters for optional positional shapes.</td>
+</tr>
+<tr>
+<td><code>3</code> · <code>FLAG_PHASE_INVERSION_CRUFT</code></td>
+<td><code>f3</code></td>
+<td>Trivial forwarding wrappers, <code>exposes ... on: :int</code> receiver tags, <code>.arity() == 1</code> packed-callable leaks, unbounded <code>(heystr) -&gt; int64</code> truncation, C <code>def-&gt;source</code> + <code>strchr('(')</code> syntax re-parsing, <code>1.0e308 + 1.0e308</code> JavaScript Object Notation (<code>JSON</code>) float traps, uninitialized stack <code>HeyValue</code> structs, blocking <code>getaddrinfo</code> in <code>O_NONBLOCK</code> loops, and inline <code>{...st, q: push(st.q, x)}</code> COW double-ownership.</td>
+<td>Populate <code>min_positional</code>/<code>max_positional</code> at compile time; bind <code>(heystr) -&gt; mi</code>; detach array field before <code>push</code> so Reference Count (<code>RC</code>) stays <code>1</code>.</td>
+</tr>
+<tr>
+<td><code>4</code> · <code>FLAG_HEAP_BOX_UNBOX_CHURN</code></td>
+<td><code>f4</code></td>
+<td><code>define ptr @</code> workers taking unboxed <code>i64</code>/<code>double</code>, scalar <code>-&gt; Int</code>/<code>String</code> externs bound to <code>-&gt; boxed</code>, <code>%str_pin</code> stack string boxing before borrowed casts, and <code>@hey_llvm_array_get_mi</code> / <code>@hey_llvm_i64_mul_mi</code> / <code>@hey_llvm_i64_sub_mi</code> inside scalar loops or workers.</td>
+<td>Unboxed <code>@hey_llvm_array_get_i64</code> + <code>@llvm.smul.with.overflow.i64</code> + 63-bit tagged <code>SMI</code> inline registers.</td>
+</tr>
+<tr>
+<td><code>5</code> · <code>FLAG_PERCEUS_DEEP_CLONE</code></td>
+<td><code>f5</code></td>
+<td>Emitted <code>box_retain -&gt; value_clone_ptr -&gt; release_value_ptr</code> chains across calls, backend global-slot <code>value_clone_ptr</code> loads/stores, <code>OWN_CONSUME()</code> unshare+drop pairs, and C <code>box_value(value_clone(*v))</code> concurrent retain fallbacks.</td>
+<td>Perceus borrow inference, atomic reference-count retain, and in-place <code>_take</code> reuse when unique.</td>
+</tr>
+</tbody>
+</table></div>
+
+<h3>Compare boxed loop churn in <code>v0.99.613a</code> against unboxed overflow + SMI in <code>v0.99.614a</code></h3>
+<p>Compare the exact loop body from Round 10 of our showcase. On the left, <code>@w2_transform_slow</code> loads an integer array element as a heap-managed pointer (<code>@hey_llvm_array_get_mi</code>), multiplies through a boxed helper, and immediately releases the temporary cell. On the right, <code>@w2_transform_fast</code> polls the inline safepoint, loads a raw <code>i64</code>, checks signed overflow in hardware registers, and tags the 63-bit <code>SMI</code> inline:</p>
+
+<div class="pair">
+<div>
+<p class="cap">Flagged: <code>FLAG_HEAP_BOX_UNBOX_CHURN</code> (score=1.0)</p>
+<pre data-example="fragment" data-needs="LLVM IR snippet evaluated by hey_compiler_smell_transformer.hey"><code>define i64 @w2_transform_slow(ptr %arr, i64 %i) {
+bb_2:
+  %v24 = call ptr @hey_llvm_array_get_mi(ptr %arr, i64 %i)
+  %v25 = call ptr @hey_llvm_i64_mul_mi(ptr %v24, i64 3)
+  call void @hey_llvm_release_value_ptr(ptr %v24)
+  ret i64 0
+}</code></pre>
+</div>
+<div>
+<p class="cap">Clean: <code>PASS_CLEAN_ONE_WAY_IR</code> (score=0.989)</p>
+<pre data-example="fragment" data-needs="LLVM IR snippet evaluated by hey_compiler_smell_transformer.hey"><code>define i64 @w2_transform_fast(ptr %arr, i64 %i) {
+bb_2:
+  %sp = load atomic i8, ptr @hey_safepoint_armed monotonic, align 1
+  %v0 = call i64 @hey_llvm_array_get_i64(ptr %arr, i64 %i)
+  %ov = call { i64, i1 } @llvm.smul.with.overflow.i64(i64 %v0, i64 3)
+  %p = extractvalue { i64, i1 } %ov, 0
+  %sh = shl i64 %p, 1
+  %smi = or disjoint i64 %sh, 1
+  ret i64 %p
+}</code></pre>
+</div>
+</div>
+
+<h3>Why the <code>Detector -&gt; Coach</code> coupling runs strictly one way</h3>
+<p>Telling a local coding model <em>what</em> failed ("heap box/unbox churn on lines 1..6") often triggers a blind rewrite loop unless you also show <em>how</em> the clean idiom looks (<a href="hey-guide-lcode-coach-8.html#blueprints">Guide 8 §4</a>). At the same time, baking prose templates into <code>CompilerSmellAuditor</code> would bloat a fast, deterministic detector and tangle two separate models. Instead, coupling flows strictly one way (<code>Detector -&gt; Coach</code>):</p>
+
+<figure class="fig" aria-labelledby="f4-cap">
+<svg viewBox="0 0 900 275" role="img" aria-labelledby="f4-title f4-desc">
+<title id="f4-title">Strictly one-way Detector to Coach handoff</title>
+<desc id="f4-desc">Left box: CompilerSmellAuditor runs standalone in pure Hey with zero external process dependencies, answering WHAT (the 6-class verdict) and WHERE (exact focus_lines). Clean files stop immediately. Right box: only when --coach is passed on a flagged file does hey_compiler_smell_transformer.hey slice the focus_lines excerpt, prepend smell_coach_hint, and invoke hey-coach blueprint --limit 1 via Process.run_argv to print the HOW code blueprint for Hey, C, or Low-Level Virtual Machine Intermediate Representation (LLVM IR). Coach never imports or calls Detector.</desc>
+<defs><marker id="ar4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--acc)"/></marker></defs>
+
+<rect x="14" y="26" width="380" height="206" rx="10" class="acc"/>
+<text x="204" y="50" text-anchor="middle" class="b">1. CompilerSmellAuditor (Detector)</text>
+<text x="204" y="70" text-anchor="middle" class="xs b">Answers WHAT + WHERE · zero external processes</text>
+<rect x="30" y="85" width="348" height="54" rx="7" class="good"/>
+<text x="204" y="105" text-anchor="middle" class="xs b mono">nn_class == 0 (PASS_CLEAN_ONE_WAY_IR)</text>
+<text x="204" y="124" text-anchor="middle" class="xs">Fast path: stops here, zero subprocess spawn</text>
+<rect x="30" y="148" width="348" height="68" rx="7" class="bad"/>
+<text x="204" y="169" text-anchor="middle" class="xs b mono">nn_class != 0 (FLAG_*)</text>
+<text x="204" y="188" text-anchor="middle" class="xs">Slices exact focus_lines + smell_coach_hint</text>
+<text x="204" y="205" text-anchor="middle" class="xs mono">e.g. "perceus retain extern fn -&gt; mi"</text>
+
+<path d="M394,182H518" class="ln-acc" marker-end="url(#ar4)"/>
+<text x="456" y="156" text-anchor="middle" class="xs b">only if --coach</text>
+<text x="456" y="172" text-anchor="middle" class="xs mono">Process.run_argv</text>
+
+<rect x="404" y="85" width="104" height="36" rx="6" class="box"/>
+<text x="456" y="100" text-anchor="middle" class="xs b">One-way</text>
+<text x="456" y="114" text-anchor="middle" class="xs">no back-edge</text>
+
+<rect x="520" y="26" width="366" height="206" rx="10" class="good"/>
+<text x="703" y="50" text-anchor="middle" class="b">2. hey-coach blueprint (Coach)</text>
+<text x="703" y="70" text-anchor="middle" class="xs b">Answers HOW · independent Blueprint Router</text>
+<rect x="536" y="85" width="334" height="62" rx="7" class="box"/>
+<text x="703" y="105" text-anchor="middle" class="xs b mono">hey-coach blueprint --limit 1 &lt;query&gt;</text>
+<text x="703" y="124" text-anchor="middle" class="xs">Routes hint + flagged excerpt across its</text>
+<text x="703" y="139" text-anchor="middle" class="xs">own trained 8-family blueprint bank</text>
+<rect x="536" y="156" width="334" height="60" rx="7" class="vio"/>
+<text x="703" y="178" text-anchor="middle" class="xs b">Indented copy-pasteable recipe</text>
+<text x="703" y="198" text-anchor="middle" class="xs">Shows idiomatic Hey / C / LLVM IR replacement</text>
+
+<text x="14" y="258" class="sm">Missing hey-coach binary? The CLI checks Files.file?(opts.coach_bin) and still prints every verdict and line range cleanly.</text>
+</svg>
+<figcaption id="f4-cap">Figure 4. <code>CompilerSmellAuditor</code> never depends on <code>hey-coach</code>. Only the thin CLI invokes <code>hey-coach blueprint --limit 1</code> when <code>--coach</code> is passed and a non-zero smell class fires.</figcaption>
+</figure>
+
+<h2 id="training-walkthrough" data-doc-purpose="Trace deterministic training across the Transformer encoder, backpropagated MLP, and Policy.">5. How the auditor trains from scratch on 60 historical regressions with zero weight blobs</h2>
+<p><span class="badge b-works">Works today</span></p>
+<p>Most machine-learning tools check a serialized weight blob into git and hope nobody loses the Python script that made it. We took the opposite route: <strong>examples are the authority, and weights are a deterministic in-memory cache</strong>. Every call to <code>CompilerSmellAuditor.train()</code> builds the model from scratch in pure Hey on <code>60</code> real snippets mined from Rounds 1–10 (<code>v0.99.592a..v0.99.614a</code>), and <code>hey_compiler_smell_spec.hey</code> asserts that two independent training runs encode to byte-identical JSON (<code>Json.encode(aud1.model.net) == Json.encode(aud2.model.net)</code>).<sup><a href="#n3">3</a></sup></p>
+
+<figure class="fig" aria-labelledby="f5-cap">
+<svg viewBox="0 0 900 365" role="img" aria-labelledby="f5-title f5-desc">
+<title id="f5-title">Inside SeqTransformerClassifier.train: fixed encoder versus learned MLP and Policy stages</title>
+<desc id="f5-desc">Four stages from left to right. Input: 60 historical examples across Rounds 1..10 segmented into [8 steps x 8 features]. Stage 0 (stdlib:Transformer, fixed deterministic projection): adds positional wave matrix [8 x 8], runs two bidirectional Query-Key-Value (QKV) self-attention blocks (d=8, ff_dim=16, causal=false) with residual LayerNorm and Rectified Linear Unit (ReLU) Feed-Forward Network (FFN), blends 0.65*raw + 0.35*h2 into an 8-D mean vector plus 8-D max vector for a 16-D representation, and extracts hot_segment from layer-1 attention weights. Stage A (stdlib:NeuralNetwork.train, Multi-Layer Perceptron (MLP) learned via backpropagation and online Stochastic Gradient Descent (SGD)): 16 to 24 ReLU to 6 dense network trained for 400 epochs at lr=0.06, dropping Mean Squared Error (MSE) from 0.138 to 0.0. Stage B (Machine Learning hey_ml Policy.observe, learned bandit calibration): 6 ridge-regularized LinearModel heads (l2=0.0005, lr=0.06) calibrated over 45 epochs (16,200 updates).</desc>
+<defs><marker id="ar5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--mid)"/></marker></defs>
+
+<rect x="14" y="30" width="186" height="275" rx="10" class="box"/>
+<text x="107" y="54" text-anchor="middle" class="b">Curriculum Input</text>
+<rect x="28" y="66" width="158" height="24" rx="12" class="box"/>
+<text x="107" y="82" text-anchor="middle" class="xs b">SOURCE OF TRUTH</text>
+<text x="26" y="112" class="xs">• 60 real snippets</text>
+<text x="34" y="129" class="xs">(v0.99.592a..v614a)</text>
+<text x="26" y="152" class="xs">• 10 rounds x 6 classes</text>
+<text x="26" y="175" class="xs">• segment_source maps</text>
+<text x="34" y="192" class="xs">each snippet to:</text>
+<rect x="28" y="206" width="158" height="44" rx="6" class="acc"/>
+<text x="107" y="225" text-anchor="middle" class="xs b mono">[8 steps x 8 dims]</text>
+<text x="107" y="242" text-anchor="middle" class="xs">f0..f5 smells, f6..f7 clean</text>
+<text x="107" y="282" text-anchor="middle" class="xs">One-hot target [0..5]</text>
+
+<path d="M200,167H222" class="ln" marker-end="url(#ar5)"/>
+
+<rect x="224" y="30" width="212" height="275" rx="10" class="vio"/>
+<text x="330" y="54" text-anchor="middle" class="b mono">stdlib:Transformer</text>
+<rect x="238" y="66" width="184" height="24" rx="12" class="box"/>
+<text x="330" y="82" text-anchor="middle" class="xs b">FIXED FORWARD ENCODER</text>
+<text x="236" y="112" class="xs">• Wave pos embedding [8x8]</text>
+<text x="236" y="133" class="xs">• 2 bidirectional QKV blocks</text>
+<text x="244" y="150" class="xs mono">(d=8, ff=16, causal=false)</text>
+<text x="236" y="171" class="xs">• Residual + LayerNorm + ReLU</text>
+<text x="244" y="188" class="xs">(Rectified Linear) FFN (Feed-Forward)</text>
+<rect x="238" y="204" width="184" height="50" rx="6" class="box"/>
+<text x="330" y="223" text-anchor="middle" class="xs b mono">16-D (16-dim) pooled vector</text>
+<text x="330" y="241" text-anchor="middle" class="xs">mean(0.65*raw+0.35*h2) + max</text>
+<text x="330" y="282" text-anchor="middle" class="xs mono">+ hot_segment (0..7)</text>
+
+<path d="M436,167H458" class="ln" marker-end="url(#ar5)"/>
+
+<rect x="460" y="30" width="206" height="275" rx="10" class="acc"/>
+<text x="563" y="54" text-anchor="middle" class="b mono">stdlib:NeuralNetwork</text>
+<rect x="474" y="66" width="178" height="24" rx="12" class="good"/>
+<text x="563" y="82" text-anchor="middle" class="xs b">LEARNED (BACKPROP)</text>
+<text x="472" y="112" class="xs">• Dense 16 -&gt; 24 ReLU -&gt; 6</text>
+<text x="472" y="133" class="xs">• Prime % 97 - 48 weights</text>
+<text x="480" y="150" class="xs">+ 0.15 hidden ReLU bias</text>
+<text x="472" y="173" class="xs">• 400 epochs, rate = 0.06</text>
+<text x="472" y="194" class="xs">• Online SGD (Stochastic Grad)</text>
+<rect x="474" y="208" width="178" height="46" rx="6" class="good"/>
+<text x="563" y="227" text-anchor="middle" class="xs b mono">MSE: 0.138 -&gt; 0.0</text>
+<text x="563" y="244" text-anchor="middle" class="xs">spec gate: loss_end &lt;= 0.005</text>
+<text x="563" y="282" text-anchor="middle" class="xs mono">scores: 6-D class vector</text>
+
+<path d="M666,167H688" class="ln" marker-end="url(#ar5)"/>
+
+<rect x="690" y="30" width="196" height="275" rx="10" class="good"/>
+<text x="788" y="54" text-anchor="middle" class="b mono">hey_ml Policy</text>
+<rect x="704" y="66" width="168" height="24" rx="12" class="good"/>
+<text x="788" y="82" text-anchor="middle" class="xs b">LEARNED (BANDIT L2)</text>
+<text x="702" y="112" class="xs">• 6 LinearModel heads</text>
+<text x="710" y="129" class="xs mono">(one per verdict action)</text>
+<text x="702" y="152" class="xs">• Ridge l2 = 0.0005,</text>
+<text x="710" y="169" class="xs mono">rate = 0.06, explore = 0.0</text>
+<text x="702" y="192" class="xs">• 45 epochs (16,200 updates)</text>
+<rect x="704" y="208" width="168" height="46" rx="6" class="box"/>
+<text x="788" y="227" text-anchor="middle" class="xs b mono">Policy.choose(scores)</text>
+<text x="788" y="244" text-anchor="middle" class="xs">calibrated final verdict</text>
+<text x="788" y="282" text-anchor="middle" class="xs">100% deterministic JSON</text>
+
+<text x="14" y="335" class="sm">Why keep Transformer weights fixed? 60 examples cleanly fit 558 MLP + 42 Policy parameters without overfitting QKV projections.</text>
+<text x="14" y="354" class="xs">Parameter count: MLP has (16 x 24 + 24) + (24 x 6 + 6) = 558 learned parameters; Policy adds 6 x (6 + 1) = 42 calibrated parameters.</text>
+</svg>
+<figcaption id="f5-cap">Figure 5. <code>stdlib:Transformer</code> acts as a fixed bidirectional contextualizer and attention localizer, while <code>stdlib:NeuralNetwork.train</code> and <code>hey_ml</code> <code>Policy.observe</code> learn all decision weights deterministically from the 60-example curriculum.</figcaption>
+</figure>
+
+<p>Separating what stays fixed from what learns keeps training fast and prevents small-sample overfitting:</p>
+<ol>
+<li><strong>Forward-only contextual encoding (<code>SeqTransformerClassifier.encode</code>):</strong> Adds deterministic wave positions <code>(((t + 1) * (d + 1)) % 5 - 2) * 0.03</code> and passes the <code>8 x 8</code> sequence through two unmasked (<code>causal = false</code>) <code>stdlib:Transformer</code> encoder blocks (<code>layer1</code> scale <code>0.08</code>, <code>layer2</code> scale <code>0.06</code>, feed-forward width <code>16</code>). Blending <code>0.65 * rows[t][d] + 0.35 * h2.rows[t][d]</code> into an <code>8-D</code> mean vector alongside an <code>8-D</code> peak vector preserves sharp single-segment spikes while mixing cross-segment context (such as a zero-argument getter in segment 0 paired with a C-symbol map in segment 7).</li>
+<li><strong>Attention-weighted fault localization (<code>hot_segment</code>):</strong> Sums the incoming column attention mass <code>attn_in</code> from <code>layer1</code> for each segment <code>s</code> and multiplies by the positive anomaly magnitude across <code>f0..f5</code>: <code>mag * (0.5 + attn_in / 8.0)</code>. Even on the generic service-telemetry task in <code>hey_compiler_smell_spec.hey</code>, this pinpoints an unseen latency spike at step <code>2</code> with zero extra supervision.</li>
+<li><strong>Backpropagated MLP + ridge-regularized <code>Policy</code>:</strong> <code>NeuralNetwork.train</code> runs <code>400</code> epochs of full backpropagation with Rectified Linear Unit (<code>ReLU</code>) hidden activations over the <code>16 -&gt; 24 -&gt; 6</code> dense network (<code>558</code> parameters), after which <code>Policy.observe</code> runs <code>45</code> squared-weight ridge-regularized (<code>l2 = 0.0005</code>) contextual-bandit epochs over the 6-class output scores.</li>
+</ol>
+
+<h2 id="training-traps" data-doc-purpose="Avoid online SGD label drift and the modulo-7 dead-ReLU column trap during training.">6. Two training bugs that bit us — and how interleaving and prime initialization fixed them</h2>
+<p><span class="badge b-works">Works today</span></p>
+<p>When we first wired <code>SeqTransformerClassifier</code> onto <code>stdlib:NeuralNetwork</code>, training loss stalled and the classifier went completely blind to Perceus deep-clone regressions (<code>class 5</code>). Neither bug was in the feature extractor. Both came from subtle interactions between online Stochastic Gradient Descent (<code>SGD</code>), Rectified Linear Unit (<code>ReLU</code>) activations, and modular weight initialization.<sup><a href="#n4">4</a></sup></p>
+
+<figure class="fig" aria-labelledby="f6-cap">
+<svg viewBox="0 0 900 325" role="img" aria-labelledby="f6-title f6-desc">
+<title id="f6-title">Two training traps: online Stochastic Gradient Descent class grouping and the modulo-7 dead ReLU column</title>
+<desc id="f6-desc">Left panel compares sample ordering for online Stochastic Gradient Descent (SGD). Grouping all class-0 examples then class-1 through class-5 drags decision boundaries toward trailing class 5 at the end of every epoch; round-robin interleaving [0, 1, 2, 3, 4, 5] across all 10 rounds balances gradients every 6 steps. Right panel compares weight initialization. stdlib/NeuralNetwork.hey line 14 uses ((row + 1) * (column + 2)) % 7 - 3 with 0.0 biases: at column c = 5 (Perceus deep-clone feature f5) and c = 12, column + 2 is a multiple of 7, so % 7 equals 0 and every hidden row receives -3 * scale, driving Rectified Linear Unit (ReLU) pre-activations negative with zero gradient forever. stc_init_prime_matrix uses prime modulus % 97 - 48 plus +0.15 hidden bias so all 16 columns and 24 ReLU units carry live gradients to 0.0 Mean Squared Error (MSE).</desc>
+
+<rect x="14" y="22" width="424" height="278" rx="10" class="box"/>
+<text x="226" y="46" text-anchor="middle" class="b">Trap A: Online SGD sample ordering</text>
+
+<rect x="30" y="62" width="392" height="102" rx="8" class="bad"/>
+<text x="44" y="85" class="xs b">BROKEN: Grouped by label</text>
+<text x="44" y="104" class="xs mono">[0,0,0..., 1,1,1..., 2,2..., 5,5,5,5]</text>
+<text x="44" y="124" class="xs">NeuralNetwork.train updates weights after each</text>
+<text x="44" y="141" class="xs">individual sample. Ten consecutive class-5 steps</text>
+<text x="44" y="156" class="xs">at epoch end yank biases toward trailing labels.</text>
+
+<rect x="30" y="178" width="392" height="106" rx="8" class="good"/>
+<text x="44" y="200" class="xs b">FIXED: Round-robin interleaved rounds</text>
+<text x="44" y="221" class="xs mono">Round 1: [0, 1, 2, 3, 4, 5] ... Round 10: [0..5]</text>
+<text x="44" y="240" class="xs">Every 6 steps touch all 6 verdicts once. Gradients</text>
+<text x="44" y="257" class="xs">cancel label-prior drift and carve clean margins</text>
+<text x="44" y="274" class="xs">for both compiler smells and telemetry windows.</text>
+
+<rect x="462" y="22" width="424" height="278" rx="10" class="box"/>
+<text x="674" y="46" text-anchor="middle" class="b">Trap B: Dead ReLU column at c = 5 &amp; c = 12</text>
+
+<rect x="478" y="62" width="392" height="102" rx="8" class="bad"/>
+<text x="492" y="85" class="xs b">BROKEN: ((r + 1) * (c + 2)) % 7 - 3, bias = 0.0</text>
+<text x="492" y="104" class="xs mono">At c = 5 (f5 deep-clone!): c + 2 = 7 -&gt; % 7 == 0</text>
+<text x="492" y="124" class="xs">Every single hidden row r gets weight -3 * scale!</text>
+<text x="492" y="141" class="xs">Positive f5 input -&gt; negative pre-activation -&gt;</text>
+<text x="492" y="156" class="xs">ReLU outputs 0.0 -&gt; derivative 0.0 forever.</text>
+
+<rect x="478" y="178" width="392" height="106" rx="8" class="good"/>
+<text x="492" y="200" class="xs b">FIXED: Prime % 97 - 48 + positive +0.15 bias</text>
+<text x="492" y="221" class="xs mono">((r*31 + 17 + s) * (c*19 + 13 + s)) % 97 - 48</text>
+<text x="492" y="240" class="xs">Prime modulus 97 has no small-column zero modes</text>
+<text x="492" y="257" class="xs">across 16 inputs; +0.15 hidden bias keeps ReLU</text>
+<text x="492" y="274" class="xs">derivatives non-zero on step 1 (MSE -&gt; 0.0).</text>
+</svg>
+<figcaption id="f6-cap">Figure 6. Both bugs fail silently unless you inspect per-class accuracy: online SGD needs interleaved <code>[0, 1, 2, 3, 4, 5]</code> rounds, and a 16-column ReLU layer can't use a period-7 deterministic weight formula.</figcaption>
+</figure>
+
+<p>Compare <code>stdlib/NeuralNetwork.hey:14</code> with <code>stc_init_prime_matrix</code> in <code>seq_transformer_classifier.hey:199</code>:</p>
+
+<div class="pair">
+<div>
+<p class="cap"><code>stdlib/NeuralNetwork.hey</code> default init (period 7)</p>
+<pre data-example="fragment" data-needs="stdlib/NeuralNetwork.hey lines 10-16"><code>private fn neural_weight_row(columns, row, column, scale)
+  if column &gt;= columns
+    return []
+  end
+  # When column == 5 or 12, (column + 2) is divisible by 7:
+  # centered == -3 for EVERY hidden neuron!
+  let centered = ((row + 1) * (column + 2)) % 7 - 3
+  return [centered * scale,
+    ...neural_weight_row(columns, row, column + 1, scale)]
+end</code></pre>
+</div>
+<div>
+<p class="cap"><code>seq_transformer_classifier.hey</code> prime init (period 97)</p>
+<pre data-example="fragment" data-needs="cagents seq_transformer_classifier.hey lines 199-214"><code>private fn stc_init_prime_matrix(rows, cols, scale, salt)
+  let out = []
+  let r = 0
+  while r &lt; rows
+    let row = []
+    let c = 0
+    while c &lt; cols
+      let h = ((r * 31 + 17 + salt) * (c * 19 + 13 + salt)) % 97 - 48
+      set row = push(row, (h * 1.0) * scale / 48.0)
+      set c = c + 1
+    end
+    set out = push(out, row)
+    set r = r + 1
+  end
+  return out
+end</code></pre>
+</div>
+</div>
+
+<p>Because our pooled vector has <code>16</code> columns (<code>mean[0..7]</code> followed by <code>max[0..7]</code>), <code>column = 5</code> is <code>mean[5]</code> (average Perceus deep-clone density) and <code>column = 12</code> is <code>max[4]</code> (peak heap-boxing density)! Under <code>% 7 - 3</code> with zero bias, a pure deep-clone snippet pushed every hidden unit below zero on forward pass 1, locking its gradient at <code>0.0</code>. Switching to <code>NeuralNetwork.from_parameters</code> with prime modulus <code>97</code> and <code>+0.15</code> hidden bias immediately dropped training <code>MSE</code> from <code>0.138</code> to <code>0.0</code>.</p>
+
+<h2 id="add-round" data-doc-purpose="Add a new historical regression round in five minutes with observed RED to GREEN specs.">7. Add Round N+1 in five minutes when a new compiler shortcut shows up</h2>
+<p><span class="badge b-works">Works today</span></p>
+<p>Every time a code review or an <a href="lcode-local-coding-fleet.html"><code>lcode</code></a> Agent-Computer Interface (<code>ACI</code>) audit catches a novel compiler or runtime shortcut — like Round 8's C <code>def-&gt;source</code> parameter re-parser, Round 9's uninitialized <code>HeyValue</code> stack struct, or Round 10's inline <code>{...st, items: push(st.items, v)}</code> COW double-ownership — locking the door forever takes four Test-Driven Development (<code>TDD</code>) steps:</p>
+
+<ol>
+<li><strong>Write a renamed, camouflaged RED assertion in <code>hey_compiler_smell_spec.hey</code>:</strong> Don't paste exact identifier names from the offending commit. Rename functions and variables (for instance <code>sneaky_caller</code>, <code>@inc_rc_ref</code>, <code>SLOT_X1</code>) and add a clean counterpart assertion right beside it so you prove the auditor distinguishes the bug from legitimate code.</li>
+<li><strong>Run <code>hey test hey_compiler_smell_spec.hey</code> and observe the RED failure:</strong> Confirm the new camouflaged shape slips past (or misclassifies) before touching <code>compiler_smell_auditor.hey</code>.</li>
+<li><strong>Extend structural linking or feature extraction if needed, then append one interleaved 6-tuple (<code>labels 0..5</code>) to <code>historical_curriculum()</code>:</strong> Always add a full <code>[0, 1, 2, 3, 4, 5]</code> round at the bottom of <code>CompilerSmellAuditor.historical_curriculum()</code> so online <code>SGD</code> stays balanced across all six verdicts.</li>
+<li><strong>Re-run the spec and scan a live compiler worktree:</strong> Verify <code>loss_end &lt;= 0.005</code>, bit-exact determinism, and zero false positives across clean <code>stdlib/</code>, <code>compiler/</code>, and <code>tools/</code> modules.</li>
+</ol>
+
+<figure class="fig" aria-labelledby="f7-cap">
+<svg viewBox="0 0 900 182" role="img" aria-labelledby="f7-title f7-desc">
+<title id="f7-title">Four-step Test-Driven Development loop for adding Round N+1 to CompilerSmellAuditor</title>
+<desc id="f7-desc">Four boxes left to right. Step 1 (RED Spec): write a renamed, camouflaged smell snippet plus a clean control snippet in hey_compiler_smell_spec.hey. Step 2 (Observe Failure): run hey test and watch the new shape fail before editing the library. Step 3 (Link + Interleave): extend structural feature linking if needed and append a balanced [0, 1, 2, 3, 4, 5] 6-tuple to historical_curriculum(). Step 4 (GREEN + Worktree Scan): verify loss_end &lt;= 0.005, byte-identical JSON determinism, and zero false positives across stdlib/, compiler/, and tools/.</desc>
+<rect x="14" y="20" width="202" height="128" rx="8" class="bad"/>
+<text x="115" y="44" text-anchor="middle" class="sm b" style="fill:var(--ink)">1. Camouflaged RED Spec</text>
+<text x="115" y="66" text-anchor="middle" class="xs">Rename all identifiers</text>
+<text x="115" y="84" text-anchor="middle" class="xs">(e.g. sneaky_caller, SLOT_X1)</text>
+<text x="115" y="102" text-anchor="middle" class="xs">+ add clean counterpart</text>
+<text x="115" y="124" text-anchor="middle" class="xs mono">hey_compiler_smell_spec.hey</text>
+<path d="M216,84H234" class="ln" marker-end="url(#ar5)"/>
+
+<rect x="236" y="20" width="202" height="128" rx="8" class="warnb"/>
+<text x="337" y="44" text-anchor="middle" class="sm b" style="fill:var(--ink)">2. Observe RED Failure</text>
+<text x="337" y="66" text-anchor="middle" class="xs mono">$ hey test ..._spec.hey</text>
+<text x="337" y="86" text-anchor="middle" class="xs">Confirm novel shortcut</text>
+<text x="337" y="104" text-anchor="middle" class="xs">slips past before editing</text>
+<text x="337" y="124" text-anchor="middle" class="xs mono">compiler_smell_auditor.hey</text>
+<path d="M438,84H456" class="ln" marker-end="url(#ar5)"/>
+
+<rect x="458" y="20" width="206" height="128" rx="8" class="acc"/>
+<text x="561" y="44" text-anchor="middle" class="sm b" style="fill:var(--ink)">3. Link + Append [0..5]</text>
+<text x="561" y="66" text-anchor="middle" class="xs">Add structural cue if needed</text>
+<text x="561" y="84" text-anchor="middle" class="xs">&amp; append full interleaved</text>
+<text x="561" y="102" text-anchor="middle" class="xs mono">[0, 1, 2, 3, 4, 5] round</text>
+<text x="561" y="124" text-anchor="middle" class="xs">Keeps online SGD balanced</text>
+<path d="M664,84H682" class="ln" marker-end="url(#ar5)"/>
+
+<rect x="684" y="20" width="202" height="128" rx="8" class="good"/>
+<text x="785" y="44" text-anchor="middle" class="sm b" style="fill:var(--ink)">4. GREEN + Checkout Scan</text>
+<text x="785" y="66" text-anchor="middle" class="xs mono">loss_end &lt;= 0.005 (MSE 0.0)</text>
+<text x="785" y="84" text-anchor="middle" class="xs">Bit-exact JSON determinism</text>
+<text x="785" y="102" text-anchor="middle" class="xs">0 false positives on checkout</text>
+<text x="785" y="124" text-anchor="middle" class="xs b f-good">Works today</text>
+<text x="14" y="168" class="xs">Testing renamed shapes guarantees the auditor learns structural invariants rather than memorizing commit-specific symbol names.</text>
+</svg>
+<figcaption id="f7-cap">Figure 7. Adding Round N+1: observe a renamed RED test failure, append one balanced <code>[0..5]</code> curriculum round, and verify zero false positives across a full compiler checkout.</figcaption>
+</figure>
+
+<p class="cap">Run the full 61-assertion spec and audit a compiler worktree</p>
+<pre data-example="fragment" data-needs="cagents compiler_smell_auditor checkout"><code><span class="cmd">$ hey test hey_compiler_smell_spec.hey</span>
+<span class="out">seq_transformer_and_compiler_auditor: 61 passed, 0 failed</span>
+<span class="cmd">$ hey hey_compiler_smell_transformer.hey --coach /path/to/hey-worktree</span>
+<span class="out">=== Hey Transformer + NeuralNetwork + hey_ml Compiler Smell Auditor (Round 10) ===
+Trained on historical repo patterns (v592a..v614a + cagents audits): MSE 0.138 -&gt; 0.0
+
+--- Scanning Compiler Directory: /path/to/hey-worktree (... compiler .hey modules) ---
+  [PASS_CLEAN_ONE_WAY_IR] HeyTokens.hey (score=0.992)
+  [PASS_CLEAN_ONE_WAY_IR] HeyHirInference.hey (score=0.988)
+  ...</span></code></pre>
+
+<section class="notes" id="notes" aria-labelledby="notes-h">
+<h2 id="notes-h" data-doc-purpose="Follow the source files, commit hashes, and spec assertions backing every claim on this page.">Trace every module, commit, and assertion to its source file</h2>
+<ol>
+<li id="n1">Three-module pure-Hey split and 61-assertion executable specification: <code>seq_transformer_classifier.hey</code> (433 lines), <code>compiler_smell_auditor.hey</code> (1,269 lines), <code>hey_compiler_smell_transformer.hey</code> (178 lines), and <code>hey_compiler_smell_spec.hey</code> (288 lines, <code>expect stdout "seq_transformer_and_compiler_auditor: 61 passed, 0 failed\n"</code>).</li>
+<li id="n2">Whole-file global def-use linking and coordinate-preserving structural skeleton compression: <code>csa_mark_int_table_lines</code>, <code>csa_mark_runtime_hazard_lines</code>, <code>csa_mark_ssa_deep_clone_lines</code>, <code>csa_compress_unit</code>, and <code>CompilerSmellAuditor.scan_file</code> in <code>compiler_smell_auditor.hey</code>; anti-padding and split-file regression specs in <code>hey_compiler_smell_spec.hey:249-286</code>. Historical camouflage shapes cited from Hey compiler commits <code>7ed22a66c</code> and <code>7adaa0b68</code> across <code>v0.99.592a..v0.99.614a</code>.</li>
+<li id="n3">Deterministic from-scratch training (<code>MSE</code> <code>0.138 -&gt; 0.0</code>, <code>loss_end &lt;= 0.005</code>, <code>Json.encode(aud1.model.net) == Json.encode(aud2.model.net)</code>): <code>SeqTransformerClassifier.train</code> (<code>seq_transformer_classifier.hey:328-410</code>) and <code>hey_compiler_smell_spec.hey:78-83</code>.</li>
+<li id="n4">Modulo-7 dead-ReLU column formula (<code>((row + 1) * (column + 2)) % 7 - 3</code> at <code>column = 5, 12</code>): <code>stdlib/NeuralNetwork.hey:14</code>; prime-modulus replacement (<code>% 97 - 48</code>) and <code>+0.15</code> positive hidden bias: <code>stc_init_prime_matrix</code> and <code>NeuralNetwork.from_parameters</code> in <code>seq_transformer_classifier.hey:199-214, 366-371</code>.</li>
+</ol>
+</section>
+
+<footer>
+<h3>Check what works today before wiring the auditor into CI</h3>
+<div class="scroll"><table>
+<tr><th>Component</th><th>Status</th></tr>
+<tr><td><code>SeqTransformerClassifier</code> (<code>stdlib:Transformer</code> + <code>stdlib:NeuralNetwork</code> + <code>hey_ml</code> <code>Policy</code>, reusable library)</td><td><span class="badge b-works">Works today</span></td></tr>
+<tr><td><code>CompilerSmellAuditor</code> whole-file structural skeleton compression (<code>1..N</code> line preservation) &amp; 10-round curriculum (<code>60</code> examples)</td><td><span class="badge b-works">Works today</span></td></tr>
+<tr><td><code>hey_compiler_smell_transformer.hey</code> checkout/file/<code>.ll</code> CLI + one-way <code>--coach</code> (<code>Detector -&gt; Coach</code>) blueprint lookup</td><td><span class="badge b-works">Works today</span></td></tr>
+<tr><td><code>hey_compiler_smell_spec.hey</code> (<code>61/61</code> passing assertions: determinism, service telemetry reuse, renamed helpers, anti-padding)</td><td><span class="badge b-works">Works today</span></td></tr>
+</table></div>
+<h3>Pick what to read or run next</h3>
+<ul>
+<li><a href="hey-guide-lcode-coach-8.html">Guide 8: Writing idiomatic Hey with <code>hey-coach</code> and <code>lcode-hey</code></a> (the 8-family Blueprint Router that answers <code>--coach</code> queries)</li>
+<li><a href="lcode-local-coding-fleet.html"><code>lcode</code>: Running a 256 GiB local coding fleet from a zero-RAM thin client</a> (the checked-edit harness where autonomous compiler and app agents run)</li>
+<li><a href="hey-compiler-from-source-to-native-1.html">Compiler 1: How the Hey compiler turns source into native code</a> (the eight-stage one-way pipeline whose invariants this auditor protects)</li>
+<li><a href="hey-compiler-output-walkthrough-2.html">Compiler 2: What the captured Hey compiler output says</a> (concrete HIR, SSA-MIR, range-fact, and InlineInt boundary artifacts)</li>
+</ul>
+</footer>
+</div>
+</body>
+</html>

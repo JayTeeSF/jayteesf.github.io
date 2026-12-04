@@ -1,0 +1,727 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="article-date" content="2026-12">
+<meta name="article-bucket" content="articles">
+<meta name="article-index-rank" content="01">
+<meta name="article-index-title" content="lcode: Running a 256 GiB local coding fleet from a zero-RAM thin client">
+<meta name="article-index-desc" content="How lcode turns one 256 GiB Mac Studio running oMLX into a fast local coding fleet for thin Mac and Linux clients: co-resident MoE manager + parallel 27B workers, checked-edit ACI repair loops, Studio Control Deck, and how the harness was calibrated.">
+<meta name="article-desc" content="How lcode turns one 256 GiB Mac Studio running oMLX into a fast local coding fleet for thin Mac and Linux clients: co-resident MoE manager + parallel 27B workers, checked-edit ACI repair loops, Studio Control Deck, and how the harness was calibrated.">
+<meta name="description" content="Design and empirical calibration of lcode, a native Hey CLI and Agent-Computer Interface harness driving a 256 GiB Apple Silicon oMLX model fleet over SSH loopback tunnels.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>lcode: A 256 GiB Local Coding Fleet with Thin Hey Clients</title>
+<style>
+:root{--bg:#f7f6f2;--ink:#17181c;--mid:#3a3d46;--muted:#5b5f6a;--line:#d3d0c8;--surface:#ffffff;--surface2:#efede7;
+--link:#1d4fb8;--acc:#1d4fb8;--acc-bg:#e7eefc;--good:#17703a;--good-bg:#e3f3e8;--warn:#875700;--warn-bg:#fcf1d6;--bad:#a8261d;--bad-bg:#fbe7e4;--violet:#5a3a9c;--violet-bg:#efe9fb;
+--code-bg:#f0eee8;--code-fg:#17181c}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#121317;--ink:#ececf0;--mid:#cfd1d8;--muted:#a6a9b3;--line:#3b3d45;--surface:#1b1c21;--surface2:#24262c;
+--link:#93b4ff;--acc:#93b4ff;--acc-bg:#1d2843;--good:#82d69c;--good-bg:#183024;--warn:#efc56a;--warn-bg:#382d17;--bad:#ff958a;--bad-bg:#3a1e1b;--violet:#c9b3ff;--violet-bg:#2a2140;
+--code-bg:#1e1f25;--code-fg:#ececf0}}
+:root[data-theme="dark"]{--bg:#121317;--ink:#ececf0;--mid:#cfd1d8;--muted:#a6a9b3;--line:#3b3d45;--surface:#1b1c21;--surface2:#24262c;
+--link:#93b4ff;--acc:#93b4ff;--acc-bg:#1d2843;--good:#82d69c;--good-bg:#183024;--warn:#efc56a;--warn-bg:#382d17;--bad:#ff958a;--bad-bg:#3a1e1b;--violet:#c9b3ff;--violet-bg:#2a2140;
+--code-bg:#1e1f25;--code-fg:#ececf0}
+:root[data-theme="light"]{--bg:#f7f6f2;--ink:#17181c;--mid:#3a3d46;--muted:#5b5f6a;--line:#d3d0c8;--surface:#ffffff;--surface2:#efede7;
+--link:#1d4fb8;--acc:#1d4fb8;--acc-bg:#e7eefc;--good:#17703a;--good-bg:#e3f3e8;--warn:#875700;--warn-bg:#fcf1d6;--bad:#a8261d;--bad-bg:#fbe7e4;--violet:#5a3a9c;--violet-bg:#efe9fb;
+--code-bg:#f0eee8;--code-fg:#17181c}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.62 system-ui,-apple-system,"Segoe UI",sans-serif}
+.wrap{max-width:960px;margin:0 auto;padding:1.4rem 16px 4rem}
+a{color:var(--link);text-underline-offset:.16em}
+h1{font-size:clamp(1.9rem,5vw,2.7rem);line-height:1.12;margin:.3rem 0 .8rem}
+h2{font-size:1.5rem;line-height:1.22;margin:2.8rem 0 .5rem;padding-top:.6rem;border-top:1px solid var(--line)}
+h3{font-size:1.12rem;margin:1.6rem 0 .4rem}
+p,li{max-width:74ch}
+.eyebrow{color:var(--muted);font-size:.88rem;margin:0}
+.lede{font-size:1.16rem;max-width:68ch}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.88em;overflow-wrap:anywhere}
+pre{background:var(--code-bg);color:var(--code-fg);border:1px solid var(--line);border-radius:8px;padding:.8rem 1rem;overflow-x:auto;line-height:1.45;font-size:.92rem}
+pre code{overflow-wrap:normal}
+pre .cmd{color:var(--acc);font-weight:600}
+pre .out{color:var(--mid)}
+.cap{font-size:.8rem;color:var(--muted);margin:.8rem 0 -.4rem;font-weight:600;letter-spacing:.03em;text-transform:uppercase}
+.note{background:var(--surface);border:1px solid var(--line);border-left:5px solid var(--acc);border-radius:8px;padding:.7rem 1.05rem;margin:1.1rem 0}
+.note.warn{border-left:5px solid var(--warn)}.note.good{border-left:5px solid var(--good)}.note.bad{border-left:5px solid var(--bad)}.note.vio{border-left:5px solid var(--violet)}
+.note p{margin:.35rem 0}
+details{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:.6rem 1rem;margin:1rem 0}
+summary{font-weight:700;cursor:pointer}
+details[open]>summary{margin-bottom:.6rem}
+.fig{margin:1.2rem 0 1.4rem;padding:.8rem;background:var(--surface);border:1px solid var(--line);border-radius:10px;overflow-x:auto}
+.fig svg{display:block;width:100%;height:auto;min-width:600px}
+.fig figcaption{color:var(--muted);font-size:.86rem;margin-top:.5rem;max-width:none}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:.92rem;margin:.6rem 0}
+th,td{border:1px solid var(--line);padding:.45rem .6rem;text-align:left;vertical-align:top}
+th{background:var(--surface2)}
+td.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.badge{display:inline-block;padding:.05rem .5rem;border-radius:999px;font-size:.76rem;font-weight:700;border:1px solid currentColor;white-space:nowrap;vertical-align:.08em}
+.b-works{background:var(--good-bg);color:var(--good)}
+.b-partly{background:var(--warn-bg);color:var(--warn)}
+.b-decided{background:var(--acc-bg);color:var(--acc)}
+.b-proposed{background:var(--violet-bg);color:var(--violet)}
+.b-removing{background:var(--bad-bg);color:var(--bad)}
+.rows{font-size:.8rem;color:var(--muted)}
+.puzzle{background:var(--warn-bg);border:1px dashed var(--warn);border-radius:10px;padding:.7rem 1.05rem;margin:1.2rem 0}
+.puzzle strong:first-child{color:var(--warn)}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:.9rem;margin:1rem 0}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:.8rem 1rem}
+.card h3{margin:.1rem 0 .4rem}
+.card p{margin:.35rem 0;font-size:.95rem}
+.split{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:.9rem;margin:1rem 0}
+.split > div{min-width:0}
+nav.toc ol{columns:2;column-gap:2rem;padding-left:1.2rem;margin:.4rem 0}
+nav.toc li{break-inside:avoid;margin:.15rem 0}
+a:focus-visible,summary:focus-visible{outline:3px solid var(--link);outline-offset:3px}
+footer{margin-top:3rem;border-top:1px solid var(--line);padding-top:1rem;font-size:.9rem;color:var(--mid)}
+footer li{margin:.3rem 0;max-width:none}
+svg text{fill:var(--ink);font-family:system-ui,-apple-system,"Segoe UI",sans-serif;font-size:14px}
+svg .sm{font-size:12px;fill:var(--mid)}
+svg .xs{font-size:11px;fill:var(--muted)}
+svg .b{font-weight:700}
+svg .mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}
+svg .xs.mono{font-size:11px}
+svg .box{fill:var(--surface2);stroke:var(--line);stroke-width:1.5}
+svg .acc{fill:var(--acc-bg);stroke:var(--acc);stroke-width:1.8}
+svg .good{fill:var(--good-bg);stroke:var(--good);stroke-width:1.8}
+svg .warnb{fill:var(--warn-bg);stroke:var(--warn);stroke-width:1.8}
+svg .bad{fill:var(--bad-bg);stroke:var(--bad);stroke-width:1.8}
+svg .vio{fill:var(--violet-bg);stroke:var(--violet);stroke-width:1.8}
+svg .ln{stroke:var(--mid);stroke-width:1.8;fill:none}
+svg .ln-dash{stroke:var(--mid);stroke-width:1.6;fill:none;stroke-dasharray:6 4}
+svg .ln-good{stroke:var(--good);stroke-width:2.2;fill:none}
+svg .ln-acc{stroke:var(--acc);stroke-width:2.2;fill:none}
+svg .ln-bad{stroke:var(--bad);stroke-width:1.8;fill:none;stroke-dasharray:6 4}
+svg .grid{stroke:var(--line);stroke-width:1}
+svg .f-good{fill:var(--good)}svg .f-bad{fill:var(--bad)}svg .f-warn{fill:var(--warn)}svg .f-acc{fill:var(--acc)}svg .f-mid{fill:var(--muted)}svg .f-vio{fill:var(--violet)}
+@media (max-width:640px){nav.toc ol{columns:1}}
+.notes{margin-top:2.5rem;border-top:1px solid var(--line,#ddd);padding-top:.6rem;font-size:.88rem;color:var(--muted,#666)}
+.notes ol{padding-left:1.4rem}
+sup>a[href^="#n"]{text-decoration:none;font-size:.75em;padding:0 .1em}
+</style>
+</head>
+<body>
+<div class="wrap">
+<p class="eyebrow"><a href="index.html">← All articles</a> · Local model tooling</p>
+
+<h1><code>lcode</code>: Running a 256 GiB local coding fleet from a zero-RAM thin client</h1>
+<p class="lede">You're two hours into a refactor and stuck between two bad options: pay frontier API (Application Programming Interface) token rates for routine 20-line edits and test retries, or load a local LLM (Large Language Model) on your 18 GiB (gibibytes, 2<sup>30</sup> bytes) laptop and watch macOS swap to death the moment repository context passes 16K tokens — while a 256 GiB Apple Silicon Mac Studio sits mostly idle on your LAN (Local Area Network). <code>lcode</code> is our compiled Hey CLI (Command-Line Interface) and ACI (Agent-Computer Interface) harness that turns that Mac Studio into a co-resident multi-model coding fleet over SSH (Secure Shell) loopback tunnels for thin Mac and Linux clients spending <code>0.0 GiB</code> of local RAM (Random-Access Memory) on weights.</p>
+
+<pre><code><span class="cmd">$ lcode doctor</span>
+<span class="out">[lcode:verify] 1/5 Verifying SSH loopback tunnel &amp; remote MS-J oMLX server...
+[lcode:verify]   PASS: SSH tunnel http://127.0.0.1:18000 -&gt; MS-J loopback-only, health=4 ms.
+[lcode:verify] 3/5 Testing structured OpenAI tool-calling against 'Qwen3.8-Flash-Next-4bit'...
+[lcode:verify]   PASS: worker (Qwen3.8-27B-MLX-6bit) tool_call=inspect_repo_status({"branch":"main"}) + no-think code verified.
+[lcode:verify] 5/5 Verifying strict offline kernel Seatbelt boundary (native Hey probe, zero Python)...
+[lcode:verify] ALL VERIFICATION GATES PASSED.</span>
+
+<span class="cmd">$ lcode delegate --grep "verify_port_loopback_only" "Audit socket bind checks and suggest unit specs"</span>
+<span class="out">[lcode:router] Plan (2 worker task(s), 1410 ms): Split lsof parser audit and edge-case spec design.
+[lcode:router] &lt;- Worker A done (1120 ms, 228 tok, model=Qwen3.8-27B-MLX-6bit)
+[lcode:router] &lt;- Worker B done (1290 ms, 261 tok, model=Qwen3.8-27B-MLX-6bit)
+[lcode:router] MANAGER · FINAL (Qwen3.8-Flash-Next-4bit): 2180 ms, 244 tok (111.9 tok/s)</span>
+
+<span class="cmd">$ lcode repair --file moving_average.mjs --test-cmd "node test_moving_average.mjs" --no-think \
+    "Fix the off-by-one loop bound that drops the final contiguous window"</span>
+<span class="out">[lcode:qwen-harness] Attempt 1/3: ACCEPTED Syntax &amp; test gate passed (rescued_after_rejection=false)
+[lcode:repair] SUCCESS on attempt 1/3 (rescued_after_rejection=false, model=Qwen3.8-27B-MLX-6bit) -&gt; moving_average.mjs</span></code></pre>
+
+<div class="note good">
+<p><strong>What you'll get from this walkthrough:</strong> how we budgeted <code>256.0 GiB</code> of Unified Memory on our Mac Studio (<code>MS-J</code>) so four models stay pinned in RAM at once, how <code>src/router.hey</code> fans out true OS (Operating System) worker subprocesses over an encrypted SSH (Secure Shell) loopback tunnel, how <code>src/qwen_harness.hey</code> stops non-frontier models from mangling files before touching disk, and what empirical benchmarks forced us to change — including why we paired <code>lcode</code> with <a href="hey-guide-lcode-coach-8.html">Guide 8: Writing idiomatic Hey with hey-coach and lcode-hey</a> when editing a language not in <code>Qwen3.8</code>'s pretraining.</p>
+</div>
+
+<p class="cap">At a glance — pick the right <code>lcode</code> command and model slot for the job</p>
+<div class="scroll"><table>
+<tr><th>Your task</th><th>Command</th><th>Active slot on <code>MS-J</code></th><th>Measured speed (<code>--no-think</code>)</th><th>Status</th></tr>
+<tr><td>Fast single-file question, helper draft, or quick audit</td><td><code>lcode direct --target worker --no-think "..."</code></td><td><code>Qwen3.8-27B-MLX-6bit</code> (<code>21.2 GiB</code>, 64K context) via <code>oMLX</code> (Apple MLX [Machine Learning array framework] server) + <code>Splash</code></td><td class="n"><code>175–252 tok/s</code> (<code>~0.89s</code>)</td><td><span class="badge b-works">Works today</span></td></tr>
+<tr><td>Multi-angle repo audit or patch plan across 2–3 concerns</td><td><code>lcode delegate --grep "sym" "..."</code></td><td><code>Qwen3.8-Flash-Next-4bit</code> MoE (Mixture-of-Experts) Manager + 2x parallel <code>27B</code> Workers</td><td class="n"><code>~110–115 tok/s</code> mgr + <code>365.1 tok/s</code> 2x burst</td><td><span class="badge b-works">Works today</span></td></tr>
+<tr><td>Surgical bugfix gated by compiler syntax + unit test</td><td><code>lcode repair --file F --test-cmd "..." --no-think "..."</code></td><td><code>Qwen3.8-27B-MLX-6bit</code> inside <code>QwenHarness</code> (<code>&lt;= 3</code> turns)</td><td class="n"><code>3.11–3.50s</code> full compile+test loop</td><td><span class="badge b-works">Works today</span></td></tr>
+<tr><td>Idiomatic <code>.hey</code> edit or compiler IR (Intermediate Representation) refactor</td><td><code>lcode-hey repair --file F.hey --test-cmd "..." "..."</code></td><td><code>hey-coach brief</code> -&gt; <code>27B</code> -&gt; <code>hey-coach check</code> + Smell Transformer</td><td class="n"><code>~3.1s</code> verified 1-turn hit</td><td><span class="badge b-works">Works today</span></td></tr>
+<tr><td>Local code/vault search without stuffing prompts</td><td><code>lcode embed "..."</code> / <code>lcode rerank "q" -- ...</code></td><td><code>embeddinggemma-2-oQ8e</code> (<code>1.2 GiB</code>) + <code>Qwen3-Reranker-4B</code> (<code>2.1 GiB</code>)</td><td class="n">Sub-second loopback</td><td><span class="badge b-works">Works today</span></td></tr>
+<tr><td>Hard concurrency, math proof, or second-opinion review</td><td><code>lcode --glm</code> (or <code>lcode use glm</code>)</td><td><code>GLM-5.3-Flash-oQ4e-mtp</code> (<code>173.6 GiB</code>, exclusive 64K context, 30m TTL [Time To Live])</td><td class="n">On-demand heavyweight</td><td><span class="badge b-works">Works today</span></td></tr>
+</table></div>
+
+<nav class="toc" aria-label="Contents"><ol>
+<li><a href="#fleet-memory">Keep weights on one <code>256 GiB</code> host so clients spend <code>0 GiB</code></a></li>
+<li><a href="#three-modes">Route by shape: <code>direct</code>, parallel <code>delegate</code>, or <code>repair</code></a></li>
+<li><a href="#qwen-aci">Stop local models from corrupting files with <code>QwenHarness</code></a></li>
+<li><a href="#deck-and-airgap">Tune live memory in Studio Control Deck or airgap with Seatbelt</a></li>
+<li><a href="#calibration">Why a single <code>405B</code> dense model lost to MoE + <code>--no-think</code> workers</a></li>
+<li><a href="#unseen-hey">Teach local models an unseen language (<code>Hey</code>) in <code>3.1s</code></a></li>
+</ol></nav>
+
+<h2 id="fleet-memory">1. Keep weights on one <code>256 GiB</code> host so every laptop runs at <code>0 GiB</code> model overhead</h2>
+<p><span class="badge b-works">Works today</span> <span class="badge b-partly">Partly works</span> (POSIX [Portable Operating System Interface] <code>argv</code> and <code>nc -G</code> shims bridge Hey <code>0.99.612a</code> until <code>v0.99.613a</code><sup><a href="#n1">1</a></sup>)</p>
+<p>Running weights on the same laptop that compiles your project and runs your browser pits two memory hogs against each other. In <code>lcode</code> (<code>tooling/lcode/src/*.hey</code>, compiled with <code>hey build</code> into cached native binaries with zero Python), we split the job cleanly in two: one central Apple Silicon server holds every checkpoint in Unified Memory, and every client machine runs a tiny compiled Hey binary (<a href="hey-guide-build-and-deploy-7.html">Guide 7</a>) that talks to <code>127.0.0.1:18000</code> over an encrypted SSH loopback tunnel.</p>
+
+<figure class="fig" aria-labelledby="f1-cap">
+<svg viewBox="0 0 900 475" role="img" aria-labelledby="f1-title f1-desc">
+<title id="f1-title">lcode 256 GiB Mac Studio memory layout and zero-RAM SSH loopback clients</title>
+<desc id="f1-desc">On the left, thin native Hey clients on 18 GiB and 64 GiB Darwin Macs and Linux hosts spend 0.0 GiB on model weights, forwarding 127.0.0.1:18000 over an encrypted Secure Shell tunnel to MS-J port 8000. On the right, MS-J (Apple M5 Ultra, 256.0 GiB Unified Memory, 240.0 GiB Metal GPU cap) pins Qwen3.8-Flash-Next-4bit (103.9 GiB MoE Manager), Qwen3.8-27B-MLX-6bit via Splash (21.2 GiB, two 64K worker lanes), and embeddinggemma-2 plus Qwen3-Reranker-4B (3.3 GiB), leaving roughly 105 GiB of clean Metal headroom for hot RAM and paged NVMe Solid-State Drive Key-Value caches, with GLM-5.3-Flash (173.6 GiB) available as an on-demand exclusive swap.</desc>
+<defs><marker id="ar1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--acc)"/></marker>
+<marker id="ar1m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--mid)"/></marker></defs>
+
+<rect x="12" y="18" width="248" height="422" rx="10" class="box"/>
+<text x="136" y="42" text-anchor="middle" class="b">Thin Hey Clients</text>
+<text x="136" y="60" text-anchor="middle" class="xs">0.0 GiB RAM (Random-Access Memory)</text>
+
+<rect x="24" y="74" width="224" height="78" rx="8" class="good"/>
+<text x="136" y="96" text-anchor="middle" class="b">compact-18g · 18 GiB Mac</text>
+<text x="136" y="115" text-anchor="middle" class="xs mono">src/lcode.hey + OpenCode</text>
+<text x="136" y="135" text-anchor="middle" class="xs f-good b">Works today · 0.0 GiB weights</text>
+
+<rect x="24" y="164" width="224" height="78" rx="8" class="good"/>
+<text x="136" y="186" text-anchor="middle" class="b">workstation-64g · Darwin</text>
+<text x="136" y="205" text-anchor="middle" class="xs mono">direct | delegate | repair</text>
+<text x="136" y="225" text-anchor="middle" class="xs f-good b">Works today · 0.0 GiB weights</text>
+
+<rect x="24" y="254" width="224" height="78" rx="8" class="good"/>
+<text x="136" y="276" text-anchor="middle" class="b">linux-client · x86_64 / arm64</text>
+<text x="136" y="295" text-anchor="middle" class="xs mono">src/hardware.hey + /proc</text>
+<text x="136" y="315" text-anchor="middle" class="xs f-good b">Works today · 0.0 GiB weights</text>
+
+<rect x="24" y="346" width="224" height="80" rx="8" class="box"/>
+<text x="136" y="368" text-anchor="middle" class="b">Offline Travel Fallback</text>
+<text x="136" y="388" text-anchor="middle" class="xs">5x backoff -&gt; local Ollama</text>
+<text x="136" y="406" text-anchor="middle" class="xs mono">127.0.0.1:11434/v1 (--local)</text>
+
+<rect x="268" y="132" width="104" height="106" rx="8" class="acc"/>
+<text x="320" y="153" text-anchor="middle" class="b">SSH Tunnel</text>
+<text x="320" y="171" text-anchor="middle" class="xs">(Secure Shell)</text>
+<text x="320" y="190" text-anchor="middle" class="xs mono">127.0.0.1:18000</text>
+<text x="320" y="207" text-anchor="middle" class="xs mono">-&gt; MS-J:8000</text>
+<text x="320" y="225" text-anchor="middle" class="xs">src/tunnel.hey</text>
+<path d="M248,185H266" class="ln-acc" marker-end="url(#ar1)"/>
+<path d="M372,185H388" class="ln-acc" marker-end="url(#ar1)"/>
+
+<path d="M248,292H388" class="ln-dash" marker-end="url(#ar1m)"/>
+<text x="320" y="283" text-anchor="middle" class="xs">async telemetry</text>
+<text x="320" y="310" text-anchor="middle" class="xs mono">runs.jsonl -&gt; :8010</text>
+
+<rect x="390" y="18" width="498" height="422" rx="10" class="box"/>
+<text x="639" y="42" text-anchor="middle" class="b">MS-J · Apple M5 Ultra · 256.0 GiB Unified Memory</text>
+<text x="639" y="60" text-anchor="middle" class="xs mono">oMLX 0.8.4 (127.0.0.1:8000) + Studio Control Deck (127.0.0.1:8010)</text>
+
+<rect x="404" y="72" width="470" height="272" rx="8" class="acc"/>
+<text x="639" y="93" text-anchor="middle" class="sm b" style="fill:var(--ink)">240.0 GiB Metal GPU (Graphics Processing Unit) Cap · 16 GiB OS Reserve</text>
+
+<rect x="416" y="104" width="446" height="56" rx="6" class="vio"/>
+<text x="639" y="126" text-anchor="middle" class="sm b" style="fill:var(--ink)">Pinned Manager · Qwen3.8-Flash-Next-4bit (103.9 GiB)</text>
+<text x="639" y="145" text-anchor="middle" class="xs">80B total / 3B active MoE (Mixture-of-Experts) · 128K context · 114.9 tok/s</text>
+
+<rect x="416" y="166" width="446" height="56" rx="6" class="good"/>
+<text x="639" y="188" text-anchor="middle" class="sm b" style="fill:var(--ink)">Pinned Workers · Qwen3.8-27B-MLX-6bit + Splash (21.2 GiB)</text>
+<text x="639" y="207" text-anchor="middle" class="xs">2 concurrent 64K lanes · DFlash2 speculative decode · 175–252 tok/s</text>
+
+<rect x="416" y="228" width="446" height="48" rx="6" class="good"/>
+<text x="639" y="248" text-anchor="middle" class="sm b" style="fill:var(--ink)">Pinned Semantic Search · Embed + Rerank (3.3 GiB total)</text>
+<text x="639" y="266" text-anchor="middle" class="xs mono">embeddinggemma-2-oQ8e (1.2 GiB) + Qwen3-Reranker-4B (2.1 GiB)</text>
+
+<rect x="416" y="282" width="446" height="52" rx="6" class="box"/>
+<text x="639" y="303" text-anchor="middle" class="sm b" style="fill:var(--ink)">~105 GiB Clean Metal KV (Key-Value) &amp; Scratch Headroom</text>
+<text x="639" y="321" text-anchor="middle" class="xs">8 GB Hot RAM prefix cache + 64 GB NVMe (Non-Volatile Memory) SSD (Solid-State Drive)</text>
+
+<rect x="404" y="354" width="470" height="74" rx="8" class="warnb"/>
+<text x="639" y="376" text-anchor="middle" class="sm b" style="fill:var(--ink)">On-Demand Exclusive Swap · GLM-5.3-Flash-oQ4e-mtp (173.6 GiB)</text>
+<text x="639" y="395" text-anchor="middle" class="xs">lcode --glm unloads default fleet first -&gt; ~66 GiB clean KV headroom</text>
+<text x="639" y="413" text-anchor="middle" class="xs">64K context · 65% resident MoE offload + MTP (Multi-Token Prediction) · 30m TTL (Time To Live)</text>
+
+<text x="16" y="462" class="xs">Security invariant (src/hardware.hey): oMLX (:8000), Control Deck (:8010), and client tunnels (:18000) bind 127.0.0.1 only; wildcard 0.0.0.0 binds are refused.</text>
+</svg>
+<figcaption id="f1-cap">Figure 1. Measured Unified Memory layout on <code>MS-J</code> (<code>profiles/ultra-256g.json</code>) and thin Hey client harnesses. Keeping static weights at <code>~135 GiB</code> in default co-resident mode leaves <code>~105 GiB</code> below the <code>240.0 GiB</code> Metal cap for multi-client KV caches, while Darwin and Linux clients burn <code>0.0 GiB</code> on model weights.</figcaption>
+</figure>
+
+<h3>Why leaving <code>105 GiB</code> of Metal headroom beats filling RAM with weights</h3>
+<p>On Apple Silicon (<code>MS-J</code> runs an Apple M5 Ultra with 36 CPU [Central Processing Unit] cores — 12 Super + 24 Performance — and <code>256.0 GiB</code> of Unified Memory), macOS reserves <code>16.0 GiB</code> for the OS and desktop apps, leaving a <code>240.0 GiB</code> Metal GPU (Graphics Processing Unit) working-set ceiling (<code>metal_gpu_cap_fraction: 0.9375</code> in <code>profiles/ultra-256g.json</code>). Every active byte on the GPU has to fit under that single ceiling at the same time: static weights, every open KV (Key-Value) context slot across connected clients, and prefill scratch buffers.</p>
+<p>Our default co-resident fleet pins four checkpoints under a persistent macOS LaunchAgent (<code>com.cagents.lcode.omlx-server.plist</code>) served by <code>oMLX 0.8.4</code> (our Apple Silicon MLX [Apple's Machine Learning array framework] server) strictly on <code>127.0.0.1:8000</code>:</p>
+<ul>
+<li><strong>Manager (<code>103.9 GiB</code>):</strong> <code>mlx-community/Qwen3.8-Flash-Next-4bit</code> — a sparse MoE (Mixture-of-Experts) model holding <code>80B</code> total parameters in RAM while routing each token through only <code>3B</code> active parameters across a <code>128K</code> context — handling planning, cross-file reasoning, and synthesis.</li>
+<li><strong>Concurrent Workers (<code>21.2 GiB</code> + draft):</strong> <code>lmstudio-community/Qwen3.8-27B-MLX-6bit</code> (<code>64K</code> context &times; 2 concurrent slots), accelerated by <code>Splash 1.7.4</code> (<code>incoai/Qwen3.8-27B-DFlash2</code>) via speculative decoding (where a lightweight draft model proposes several tokens ahead and the <code>27B</code> model verifies them in one parallel pass) for rapid edits, reviews, and OpenCode background compaction.</li>
+<li><strong>Local Semantic Search (<code>3.3 GiB</code> combined):</strong> <code>Jundot/embeddinggemma-2-oQ8e</code> (<code>1.2 GiB</code>, <code>8K</code> context on <code>/v1/embeddings</code>) and <code>vserifsaglam/Qwen3-Reranker-4B-4bit-MLX</code> (<code>2.1 GiB</code>, <code>32K</code> context on <code>/v1/rerank</code>).</li>
+</ul>
+<p>Those four models total roughly <code>135 GiB</code> (including the <code>Splash</code> 64K lane), leaving over <code>100 GiB</code> of clean Metal headroom backed by an <code>8 GB</code> hot RAM prefix cache and a <code>64 GB</code> write-through paged NVMe (Non-Volatile Memory Express) SSD (Solid-State Drive) KV cache. When a problem calls for a larger model, running <code>lcode --glm</code> automatically unloads the default fleet first (<code>src/omlx.hey</code>), loads <code>Jundot/GLM-5.3-Flash-oQ4e-mtp</code> (<code>173.6 GiB</code>, <code>64K</code> context, <code>0.65</code> resident MoE offload), and still keeps <code>~66 GiB</code> of breathing room below the <code>240.0 GiB</code> ceiling.</p>
+<p>On any paired laptop or Linux box (<code>lcode install --server MS-J.local</code>), <code>src/tunnel.hey</code> supervises a background <code>ssh -N -T -L 127.0.0.1:18000:127.0.0.1:8000</code> forward. <code>LcodeHardware.verify_port_loopback_only</code> (<code>src/hardware.hey</code>) checks <code>lsof -nP</code> on every startup and resets any listener that exposes <code>*:</code>, <code>0.0.0.0:</code>, or <code>[::]:</code>. If you close your laptop on a plane away from <code>MS-J</code>, five exponential-backoff probes (<code>500 ms</code> up to <code>8,000 ms</code>) hand you an interactive recovery menu (<code>[r/h/d/f/c/q]</code>) that switches the session cleanly onto a local Ollama fallback (<code>127.0.0.1:11434/v1</code>).</p>
+
+<h2 id="three-modes">2. Route each job by shape: single-turn <code>direct</code>, parallel OS-process <code>delegate</code>, or surgical <code>repair</code></h2>
+<p><span class="badge b-works">Works today</span></p>
+<p>Sending a 2-line boundary fix through a multi-agent planner wastes 4 seconds of planning overhead; sending a 6-file architecture audit to one non-thinking 27B worker misses cross-file interactions. <code>src/router.hey</code> (<code>1,090</code> lines of native Hey) exposes three explicit execution shapes over the exact same loopback <code>/v1/chat/completions</code> endpoint:</p>
+
+<figure class="fig" aria-labelledby="f2-cap">
+<svg viewBox="0 0 900 430" role="img" aria-labelledby="f2-title f2-desc">
+<title id="f2-title">Three execution modes in src/router.hey: direct, parallel delegate, and checked repair</title>
+<desc id="f2-desc">Three horizontal execution pipelines in src/router.hey. Top band: lcode direct streams SSE (Server-Sent Events) directly from Manager (128K) or Worker (64K, --no-think) in ~0.89 to 1.44 seconds. Middle band: lcode delegate runs Phase 1 Manager JSON decomposition, Phase 2 Process.spawn true Operating System subprocess workers A, B, and C concurrently hitting oMLX and Splash continuous batching at up to 365.1 tok/s aggregate, and Phase 3 Manager synthesis. Bottom band: lcode repair feeds a bounded 100-line view and 5-turn elided history into Qwen3.8-27B (--no-think), gating the patch through anchor, temp-dir compiler lint, and --test-cmd before atomic commit.</desc>
+<defs><marker id="ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--mid)"/></marker>
+<marker id="ar2g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--good)"/></marker></defs>
+
+<rect x="14" y="14" width="872" height="98" rx="10" class="box"/>
+<text x="28" y="35" class="b">Mode 1 · lcode direct — Single-turn SSE (Server-Sent Events) stream (~0.89s worker / ~1.44s manager)</text>
+<rect x="28" y="46" width="214" height="54" rx="7" class="box"/>
+<text x="135" y="68" text-anchor="middle" class="b">Prompt + Scoped Context</text>
+<text x="135" y="87" text-anchor="middle" class="xs mono">--file (100L) | --grep</text>
+<path d="M242,73H278" class="ln" marker-end="url(#ar2)"/>
+<rect x="280" y="46" width="296" height="54" rx="7" class="acc"/>
+<text x="428" y="68" text-anchor="middle" class="b">Http.stream (/v1/chat/completions)</text>
+<text x="428" y="87" text-anchor="middle" class="xs">Manager (128K) or Worker (64K, --no-think)</text>
+<path d="M576,73H612" class="ln" marker-end="url(#ar2)"/>
+<rect x="614" y="46" width="256" height="54" rx="7" class="good"/>
+<text x="742" y="68" text-anchor="middle" class="b">Streamed Code + Telemetry</text>
+<text x="742" y="87" text-anchor="middle" class="xs">180 ms tok/s boxes · Works today</text>
+
+<rect x="14" y="124" width="872" height="172" rx="10" class="box"/>
+<text x="28" y="146" class="b">Mode 2 · lcode delegate — 3-phase Manager -&gt; Parallel OS (Operating System) Workers -&gt; Synthesis</text>
+<rect x="28" y="162" width="208" height="116" rx="7" class="vio"/>
+<text x="132" y="186" text-anchor="middle" class="b">Phase 1: Manager Plan</text>
+<text x="132" y="206" text-anchor="middle" class="xs mono">Qwen3.8-Flash-Next</text>
+<text x="132" y="225" text-anchor="middle" class="xs">Emits 1–3 self-contained</text>
+<text x="132" y="242" text-anchor="middle" class="xs">JSON (JavaScript Object</text>
+<text x="132" y="259" text-anchor="middle" class="xs">Notation) worker_tasks</text>
+
+<path d="M236,200L286,174" class="ln" marker-end="url(#ar2)"/>
+<path d="M236,220H286" class="ln" marker-end="url(#ar2)"/>
+<path d="M236,240L286,266" class="ln" marker-end="url(#ar2)"/>
+
+<rect x="288" y="154" width="292" height="38" rx="6" class="good"/>
+<text x="434" y="178" text-anchor="middle" class="xs mono b">Process.spawn -&gt; _worker-task A (27B)</text>
+<rect x="288" y="201" width="292" height="38" rx="6" class="good"/>
+<text x="434" y="225" text-anchor="middle" class="xs mono b">Process.spawn -&gt; _worker-task B (27B)</text>
+<rect x="288" y="248" width="292" height="38" rx="6" class="good"/>
+<text x="434" y="272" text-anchor="middle" class="xs">oMLX + Splash continuous batch (365.1 tok/s 2x)</text>
+
+<path d="M580,174L630,200" class="ln" marker-end="url(#ar2)"/>
+<path d="M580,220H630" class="ln" marker-end="url(#ar2)"/>
+<path d="M580,266L630,240" class="ln" marker-end="url(#ar2)"/>
+
+<rect x="632" y="162" width="238" height="116" rx="7" class="vio"/>
+<text x="751" y="186" text-anchor="middle" class="b">Phase 3: Synthesis</text>
+<text x="751" y="206" text-anchor="middle" class="xs mono">Qwen3.8-Flash-Next</text>
+<text x="751" y="226" text-anchor="middle" class="xs">Critically reconciles A..C</text>
+<text x="751" y="245" text-anchor="middle" class="xs">into one unified patch</text>
+<text x="751" y="264" text-anchor="middle" class="xs f-good b">+ runnable tests · Works today</text>
+
+<rect x="14" y="308" width="872" height="108" rx="10" class="box"/>
+<text x="28" y="330" class="b">Mode 3 · lcode repair — Checked-Edit ACI (Agent-Computer Interface) Loop (&lt;= 3 turns · ~3.1–3.5s)</text>
+<rect x="28" y="342" width="186" height="60" rx="7" class="box"/>
+<text x="121" y="366" text-anchor="middle" class="b">100-Line Window</text>
+<text x="121" y="386" text-anchor="middle" class="xs">+ last 5 observations</text>
+<path d="M214,372H242" class="ln" marker-end="url(#ar2)"/>
+<rect x="244" y="342" width="206" height="60" rx="7" class="acc"/>
+<text x="347" y="366" text-anchor="middle" class="b">Qwen3.8-27B (--no-think)</text>
+<text x="347" y="386" text-anchor="middle" class="xs mono">&lt;&lt;&lt;OLD ... === ... &gt;&gt;&gt;</text>
+<path d="M450,372H478" class="ln" marker-end="url(#ar2)"/>
+<rect x="480" y="342" width="208" height="60" rx="7" class="warnb"/>
+<text x="584" y="366" text-anchor="middle" class="b">Anchor + Temp Lint</text>
+<text x="584" y="386" text-anchor="middle" class="xs">+ --test-cmd (&lt;=60s gate)</text>
+<path d="M688,372H716" class="ln-good" marker-end="url(#ar2g)"/>
+<rect x="718" y="342" width="152" height="60" rx="7" class="good"/>
+<text x="794" y="366" text-anchor="middle" class="b">Atomic Write</text>
+<text x="794" y="386" text-anchor="middle" class="xs">or instant rollback</text>
+</svg>
+<figcaption id="f2-cap">Figure 2. How <code>LcodeRouter</code> (<code>src/router.hey</code>) routes requests across the co-resident Manager and Worker pool. Pass <code>--ndjson</code> on any mode to stream NDJSON (Newline-Delimited JSON) progress and <code>180 ms</code> live <code>tok/s</code> box updates.</figcaption>
+</figure>
+
+<div class="cards">
+<div class="card">
+<h3>Use <code>direct</code> when one pass answers the question</h3>
+<p>Streams SSE (Server-Sent Events) via <code>Http.stream</code> (<code>src/router.hey</code> line 408) directly from either <code>--target worker</code> (<code>~0.89s</code> with <code>--no-think</code>) or <code>--target manager</code> (<code>~1.44s</code>), updating token rates every <code>180 ms</code>.</p>
+</div>
+<div class="card">
+<h3>Use <code>delegate</code> when you can split an audit into 2–3 parallel reads</h3>
+<p>The Manager emits strict JSON (JavaScript Object Notation) <code>worker_tasks</code> (<code>A</code>, <code>B</code>, <code>C</code>), fans out real OS worker processes in parallel, and synthesizes their independent evidence into one decision.</p>
+</div>
+<div class="card">
+<h3>Use <code>repair</code> when a test must turn green before code lands</h3>
+<p>Routes by default to <code>Qwen3.8-27B</code> inside <code>QwenHarness.checked_edit</code>, refusing any patch that fails unique-anchor matching, compiler syntax checks, or your <code>--test-cmd</code>.</p>
+</div>
+</div>
+
+<h3>Why true OS subprocesses beat async coroutines for parallel workers</h3>
+<p>In Phase 2 of <code>LcodeRouter.run_delegated</code> (<code>src/router.hey</code> lines 655–705), once the Manager returns its JSON plan (or falls back cleanly via <code>rt_extract_first_json_object</code> to a single scoped worker task if planner output isn't structured), <code>lcode</code> stages atomic task files in <code>/tmp/.lcode-workers-*</code> and calls <code>Process.spawn</code> to launch independent <code>lcode _worker-task</code> OS processes:</p>
+
+<pre><code><span class="out"># Excerpt from tooling/lcode/src/router.hey (lines 680-690)</span>
+let job_file = Files.join(work_dir, 'task-' + task.id + '.json')
+let out_file = Files.join(work_dir, 'task-' + task.id + '.out.json')
+_ = Files.write_atomic(job_file, Json.encode({
+  id: task.id,
+  prompt: task.prompt,
+  model_override: '',
+  non_thinking: non_thinking,
+  out_file: out_file
+}))
+let sp = Process.spawn([self_bin, '--config', config_path, '_worker-task', job_file], {})
+set spawned = push(spawned, {task: task, child_res: sp, out_file: out_file})</code></pre>
+
+<p>Each child process opens its own TCP (Transmission Control Protocol) socket (locally or through the SSH loopback tunnel) and hits <code>oMLX</code> simultaneously, engaging continuous batching on <code>MS-J</code>. On two concurrent short <code>Qwen3.8-27B</code> requests, <code>oMLX</code> + <code>Splash</code> delivers an aggregate <strong><code>365.1 tok/s</code></strong> (<code>5.6x</code> faster than in-process <code>oMLX</code>'s <code>64.5 tok/s</code>), and if one worker times out or crashes, sibling workers still deliver their <code>.out.json</code> evidence blocks to Phase 3.</p>
+
+<h2 id="qwen-aci">3. Why do local models mangle files, and how does <code>QwenHarness</code> stop them before touching disk?</h2>
+<p><span class="badge b-works">Works today</span></p>
+<p>Ask an open-weight 27B model to edit a 400-line file with raw <code>sed</code>, unified <code>diff -u</code> hunks, or whole-file rewrites, and three predictable things go wrong: line counts drift in unified diff headers (<code>@@ -42,7 +42,8 @@</code>), whole-file rewrites silently elide middle functions with <code>// ... existing code ...</code>, and unfiltered <code>grep -rn</code> dumps 8,000 tokens of noise into the context window until the model loses track of indentation.</p>
+<p>We built <code>QwenHarness</code> (<code>src/qwen_harness.hey</code>, <code>581</code> lines, informed by SWE-agent's [Software Engineering Agent] ACI research and Aider's edit-lint-test loops) so the model never touches raw <code>diff</code> headers or unvalidated disk writes:</p>
+
+<figure class="fig" aria-labelledby="f3-cap">
+<svg viewBox="0 0 900 410" role="img" aria-labelledby="f3-title f3-desc">
+<title id="f3-title">QwenHarness 4-pillar Agent-Computer Interface and 3-gate checked-edit loop</title>
+<desc id="f3-desc">Left box shows three token-frugal ACI inputs in src/qwen_harness.hey: view_window (100 numbered lines plus enclosing function/module header), summarized_search (up to 15 files and 3 preview lines per file), and obs_render (keeping the last 5 observations in full while eliding older or superseded turns). These feed Qwen3.8-27B (--no-think), which outputs ONLY an exact OLD/NEW replacement block. That candidate passes through Gate 1 (unique anchor count == 1, returning exact line indentation hints if 0 or ambiguous line numbers if greater than 1), Gate 2 (temp-dir compiler lint via hey build, ruby -c, node --check, cc -fsyntax-only, py_compile, or sh -n without touching the real file), and Gate 3 (atomic write plus --test-cmd verification). Failures roll back atomically and feed exact compiler or test stderr into the next attempt (up to 3 turns), logging rescued_after_rejection in runs.jsonl.</desc>
+<defs><marker id="ar3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--mid)"/></marker>
+<marker id="ar3g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--good)"/></marker>
+<marker id="ar3b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--bad)"/></marker></defs>
+
+<rect x="14" y="16" width="212" height="284" rx="10" class="box"/>
+<text x="120" y="36" text-anchor="middle" class="b">1. Token-Frugal ACI</text>
+<text x="120" y="50" text-anchor="middle" class="xs">(Agent-Computer Interface)</text>
+<rect x="26" y="60" width="188" height="64" rx="7" class="acc"/>
+<text x="120" y="82" text-anchor="middle" class="b mono">lcode view (100L)</text>
+<text x="120" y="100" text-anchor="middle" class="xs">+ enclosing fn/module/class</text>
+<text x="120" y="115" text-anchor="middle" class="xs">header above window</text>
+
+<rect x="26" y="134" width="188" height="64" rx="7" class="acc"/>
+<text x="120" y="156" text-anchor="middle" class="b mono">lcode grep-summary</text>
+<text x="120" y="174" text-anchor="middle" class="xs">Top 15 files, match counts,</text>
+<text x="120" y="189" text-anchor="middle" class="xs">&lt;= 3 preview lines/file</text>
+
+<rect x="26" y="208" width="188" height="80" rx="7" class="acc"/>
+<text x="120" y="230" text-anchor="middle" class="b mono">obs_render(hist, 5)</text>
+<text x="120" y="248" text-anchor="middle" class="xs">Keeps last 5 turns in full;</text>
+<text x="120" y="263" text-anchor="middle" class="xs">elides older &amp; superseded</text>
+<text x="120" y="278" text-anchor="middle" class="xs">views -&gt; fast prefill</text>
+
+<path d="M226,158H256" class="ln" marker-end="url(#ar3)"/>
+
+<rect x="258" y="96" width="178" height="124" rx="10" class="vio"/>
+<text x="347" y="122" text-anchor="middle" class="b">2. Surgical Worker</text>
+<text x="347" y="142" text-anchor="middle" class="xs mono">Qwen3.8-27B-MLX-6bit</text>
+<text x="347" y="160" text-anchor="middle" class="xs mono">enable_thinking: false</text>
+<text x="347" y="180" text-anchor="middle" class="xs mono">&lt;&lt;&lt;OLD ... === ... &gt;&gt;&gt;</text>
+<text x="347" y="200" text-anchor="middle" class="xs">(zero prose permitted)</text>
+
+<path d="M436,158H466" class="ln" marker-end="url(#ar3)"/>
+
+<rect x="468" y="22" width="266" height="80" rx="8" class="warnb"/>
+<text x="601" y="45" text-anchor="middle" class="sm b" style="fill:var(--ink)">Gate 1: Unique Anchor (count == 1)</text>
+<text x="601" y="64" text-anchor="middle" class="xs">0 matches -&gt; exact L# indentation hint</text>
+<text x="601" y="82" text-anchor="middle" class="xs">&gt;1 matches -&gt; lists all matching lines</text>
+
+<path d="M601,102V122" class="ln" marker-end="url(#ar3)"/>
+
+<rect x="468" y="124" width="266" height="80" rx="8" class="warnb"/>
+<text x="601" y="147" text-anchor="middle" class="sm b" style="fill:var(--ink)">Gate 2: Temp-Dir Compiler Lint</text>
+<text x="601" y="166" text-anchor="middle" class="xs mono">/tmp/lcode-qwen-lint-* (untouched!)</text>
+<text x="601" y="184" text-anchor="middle" class="xs mono">hey build | ruby -c | node | cc</text>
+
+<path d="M601,204V224" class="ln" marker-end="url(#ar3)"/>
+
+<rect x="468" y="226" width="266" height="80" rx="8" class="warnb"/>
+<text x="601" y="249" text-anchor="middle" class="sm b" style="fill:var(--ink)">Gate 3: Behavioral --test-cmd</text>
+<text x="601" y="268" text-anchor="middle" class="xs">Atomic write + &lt;= 60s test execution</text>
+<text x="601" y="286" text-anchor="middle" class="xs">Non-zero exit -&gt; instant atomic rollback</text>
+
+<path d="M734,266H756" class="ln-good" marker-end="url(#ar3g)"/>
+
+<rect x="758" y="218" width="128" height="96" rx="8" class="good"/>
+<text x="822" y="244" text-anchor="middle" class="b">ACCEPTED</text>
+<text x="822" y="264" text-anchor="middle" class="xs">Patch saved</text>
+<text x="822" y="282" text-anchor="middle" class="xs mono">+ runs.jsonl</text>
+<text x="822" y="300" text-anchor="middle" class="xs f-good b">Works today</text>
+
+<path d="M601,306V332" class="ln-bad" marker-end="url(#ar3b)"/>
+<rect x="258" y="334" width="520" height="58" rx="8" class="bad"/>
+<text x="518" y="356" text-anchor="middle" class="sm b" style="fill:var(--ink)">Rejected? File stays intact; compiler/test stderr feeds Turn N+1</text>
+<text x="518" y="376" text-anchor="middle" class="xs">Up to 3 attempts · JSONL (JSON Lines) telemetry records rescued_after_rejection=true</text>
+<path d="M258,363H120V302" class="ln-bad" marker-end="url(#ar3b)"/>
+</svg>
+<figcaption id="f3-cap">Figure 3. Inside <code>src/qwen_harness.hey</code>: Gates 1 and 2 reject bad anchors and syntax errors in <code>/tmp</code> before the real repository file is ever touched; Gate 3 rolls back atomically if the behavioral test fails.</figcaption>
+</figure>
+
+<h3>Compare a raw whole-file rewrite against a checked anchor edit</h3>
+<p>Instead of asking <code>Qwen3.8-27B</code> to regenerate an entire module or count diff lines, <code>lcode repair</code> requires either a 2-line single-line swap or an exact <code>&lt;&lt;&lt;OLD ... === ... &gt;&gt;&gt;</code> block:</p>
+
+<div class="split">
+<div>
+<p class="cap">Fragile: raw LLM whole-file or unified diff</p>
+<pre><code><span class="out">@@ -4,8 +4,8 @@ export function movingAverage(samples, windowSize) {
+   const out = [];
+-  for (let i = 0; i + windowSize &lt; samples.length; i++) {
++  for (let i = 0; i + windowSize &lt;= samples.length; i++) {
+     // ... rest of loop unchanged ...
+   }</span>
+<span class="out"># ^ Either patch rejects drifted hunk counts, or the model
+# silently deletes lines hidden behind "// ... unchanged ..."</span></code></pre>
+</div>
+<div>
+<p class="cap">Surgical: <code>QwenHarness</code> checked anchor block</p>
+<pre><code><span class="out">&lt;&lt;&lt;OLD
+  for (let i = 0; i + windowSize &lt; samples.length; i++) {
+===
+  for (let i = 0; i + windowSize &lt;= samples.length; i++) {
+&gt;&gt;&gt;</span>
+<span class="out"># Verified: count == 1 in file -&gt; node --check in /tmp
+# -&gt; node test_moving_average.mjs PASS -&gt; committed!</span></code></pre>
+</div>
+</div>
+
+<div class="puzzle">
+<p><strong>What would you predict?</strong> Suppose <code>Qwen3.8-27B</code> spots the exact bug on Turn 1, outputs the right <code>OLD</code> line, but drops two leading spaces (<code>for (let i = 0; ...</code> instead of <code>  for (let i = 0; ...</code>). What happens to your file on disk, and what does Turn 2 see?</p>
+<details><summary>Check the trace in <code>src/qwen_harness.hey</code></summary>
+<p>Your file on disk isn't touched at all. In <code>QwenHarness.checked_edit</code> (<code>src/qwen_harness.hey</code> lines 511–528), <code>occ.count</code> comes back <code>0</code>. Before returning an error, the harness trims whitespace and scans every source line for a trimmed match, replying with the exact line number and leading spaces: <code>Indentation or whitespace mismatch on target line! Exact line(s) in current source: L6: '  for (let i = 0; i + windowSize &lt; samples.length; i++) {'. Copy the exact leading spaces.</code> Turn 2 copies the spaces, passes <code>node --check</code> and <code>--test-cmd</code> in under a second, and logs <code>rescued_after_rejection: true</code> in <code>runs.jsonl</code>.</p>
+</details>
+</div>
+
+<h3>Keep the prompt tiny by eliding superseded observations after five turns</h3>
+<p>Long multi-turn repair trajectories slow local models down twice: prefill latency grows linearly with prompt tokens (<code>~1,830 tok/s</code> at <code>32K</code> tokens on <code>MS-J</code>), and stale file reads from three turns ago confuse smaller workers about what the file looks like right now. <code>QwenHarness.obs_append</code> and <code>obs_render(history, 5)</code> (<code>src/qwen_harness.hey</code> lines 460–501) keep every action line in the log, keep the 5 most recent observations in full, and collapse older or superseded <code>view</code>/<code>edit</code> outputs on the same file into a 1-line marker (<code>[Observation #1 elided (view on moving_average.mjs); superseded by newer state below]</code>).</p>
+
+<h2 id="deck-and-airgap">4. Tune live Unified Memory from Studio Control Deck — or lock the client inside a kernel airgap</h2>
+<p><span class="badge b-works">Works today</span></p>
+<p>CLI flags are great inside scripts, but when two Darwin laptops and a Linux build box are all firing worker bursts at <code>MS-J</code>, you want to see live Unified Memory pressure (<code>Wired</code>, <code>Active</code>, <code>Compressed</code>, <code>Reclaimable</code>), active SSH tunnel peers, and rescue rates on one screen. Running <code>lcode server open</code> (or <code>lcode ui --daemon --open</code>) starts <code>LcodeUiServer.serve_forever</code> (<code>src/ui_server.hey</code>, zero external dependencies) on <code>http://127.0.0.1:8010</code>:</p>
+<ul>
+<li><strong>Live Fleet &amp; KV Tuner (<code>/api/fleet</code>, <code>/api/runtime</code>):</strong> load or unload checkpoints with one click, switch between <code>default</code> (<code>Flash-Next + 27B</code>), <code>glm</code>, and <code>worker</code> modes, clear the hot RAM KV cache (<code>/admin/api/hot-cache/clear</code>), and adjust <code>main_context_tokens</code>, <code>worker_context_tokens</code>, <code>concurrent_workers</code>, and <code>--no-think</code> defaults with a live Metal working-set estimator.</li>
+<li><strong>Routing &amp; Benchmark Lab (<code>/api/runs</code>):</strong> run A/B comparisons across <code>direct</code>, <code>delegate</code>, and the built-in <code>moving_average.mjs</code> checked-edit repair sandbox from your browser, watching NDJSON <code>tok/s</code> boxes stream live with an instant <code>Stop</code> (<code>SIGTERM</code>, termination signal) button.</li>
+<li><strong>Connected Harnesses &amp; Kernel Airgap (<code>lcode offline</code>):</strong> <code>src/telemetry.hey</code> aggregates per-client <code>tok/s</code>, average duration, and <code>repair_rescues</code> shipped over SSH (<code>_ship-telemetry</code> -&gt; <code>_ingest-telemetry</code>). When auditing untrusted inputs or private repositories, <code>lcode offline</code> wraps the entire harness inside <code>/usr/bin/sandbox-exec</code> (<code>offline-loopback.sb</code>), verified on every <code>lcode doctor</code> run by a native Hey probe (<code>run_seatbelt_probe</code> in <code>src/opencode_cfg.hey</code>) that confirms <code>127.0.0.1</code> succeeds while outbound sockets (<code>192.0.2.1:80</code>) are blocked by the macOS kernel.</li>
+</ul>
+
+<figure class="fig" aria-labelledby="f4-deck-cap">
+<svg viewBox="0 0 900 246" role="img" aria-labelledby="f4-deck-t f4-deck-d">
+<title id="f4-deck-t">Studio Control Deck live memory tuner on MS-J alongside the macOS Seatbelt loopback kernel airgap</title>
+<desc id="f4-deck-d">Left panel: Studio Control Deck (src/ui_server.hey on http://127.0.0.1:8010) shows Unified Memory bars (Wired, Active, Compressed, Reclaimable), 1-click Default / GLM / Worker fleet switching (/api/fleet, /api/runtime), and NDJSON Routing Lab (/api/runs). Right panel: Client lcode offline wraps the harness in /usr/bin/sandbox-exec -f offline-loopback.sb, allowing 127.0.0.1:18000 SSH tunnel traffic (local_ok: true) while the macOS kernel blocks external sockets like 192.0.2.1:80 (ext_blocked: true).</desc>
+<rect x="14" y="16" width="428" height="214" rx="10" class="box"/>
+<text x="228" y="38" text-anchor="middle" class="sm b" style="fill:var(--ink)">Host: Studio Control Deck (http://127.0.0.1:8010)</text>
+<text x="228" y="56" text-anchor="middle" class="xs mono">src/ui_server.hey · zero external dependencies</text>
+<rect x="28" y="68" width="192" height="68" rx="6" class="acc"/>
+<text x="124" y="88" text-anchor="middle" class="xs b" style="fill:var(--ink)">Fleet &amp; KV Tuner</text>
+<text x="124" y="106" text-anchor="middle" class="xs mono">/api/fleet · /api/runtime</text>
+<text x="124" y="123" text-anchor="middle" class="xs">Wired / Active / KV sliders</text>
+<rect x="236" y="68" width="192" height="68" rx="6" class="vio"/>
+<text x="332" y="88" text-anchor="middle" class="xs b" style="fill:var(--ink)">Routing &amp; Benchmark Lab</text>
+<text x="332" y="106" text-anchor="middle" class="xs mono">/api/runs · SIGTERM Stop</text>
+<text x="332" y="123" text-anchor="middle" class="xs">Live --no-think A/B boxes</text>
+<rect x="28" y="148" width="400" height="68" rx="6" class="good"/>
+<text x="228" y="169" text-anchor="middle" class="xs b" style="fill:var(--ink)">Connected Client Telemetry (_ingest-telemetry)</text>
+<text x="228" y="187" text-anchor="middle" class="xs">Aggregates Darwin &amp; Linux tok/s, latency, and repair_rescues</text>
+<text x="228" y="205" text-anchor="middle" class="xs f-good b">Works today · bound to 127.0.0.1 only</text>
+
+<rect x="458" y="16" width="428" height="214" rx="10" class="box"/>
+<text x="672" y="38" text-anchor="middle" class="sm b" style="fill:var(--ink)">Client: Kernel Airgap (lcode offline)</text>
+<text x="672" y="56" text-anchor="middle" class="xs mono">sandbox-exec -f offline-loopback.sb (Gate 5 probe)</text>
+<rect x="472" y="72" width="400" height="64" rx="6" class="good"/>
+<text x="672" y="94" text-anchor="middle" class="xs b" style="fill:var(--ink)">ALLOW: 127.0.0.1:18000 (SSH Loopback Tunnel)</text>
+<text x="672" y="113" text-anchor="middle" class="xs mono">run_seatbelt_probe -&gt; local_ok: true (4 ms)</text>
+<rect x="472" y="150" width="400" height="66" rx="6" class="bad"/>
+<text x="672" y="172" text-anchor="middle" class="xs b" style="fill:var(--ink)">DENY: All Non-Loopback Sockets (e.g. 192.0.2.1:80)</text>
+<text x="672" y="191" text-anchor="middle" class="xs mono">macOS Seatbelt kernel filter -&gt; ext_blocked: true</text>
+<text x="672" y="207" text-anchor="middle" class="xs f-good b">Works today · verified on every lcode doctor run</text>
+</svg>
+<figcaption id="f4-deck-cap">Figure 4. Studio Control Deck (<code>:8010</code>) tunes live Unified Memory and benchmarks routing modes on <code>MS-J</code>, while <code>lcode offline</code> enforces a macOS kernel Seatbelt boundary so untrusted repo sessions can reach only <code>127.0.0.1</code>.</figcaption>
+</figure>
+
+<h2 id="calibration">5. Why did a single <code>405B</code> dense model lose to co-resident MoE planning plus <code>--no-think</code> workers?</h2>
+<p><span class="badge b-works">Works today</span></p>
+<p>When you first unpack a <code>256 GiB</code> Mac Studio (<code>240 GiB</code> Metal ceiling), the tempting move is to load one giant 4-bit dense checkpoint like <code>Llama 3.1 405B</code> (<code>~228 GiB</code>) across almost the entire GPU. We tested the numbers and benchmarked three Apple Silicon serving stacks (<code>oMLX 0.8.4</code>, <code>Splash 1.7.4</code>, and <code>TensorFold 1.3.7</code>) on <code>MS-J</code> before locking in our active configuration<sup><a href="#n2">2</a></sup>.</p>
+
+<div class="puzzle">
+<p><strong>Quick check:</strong> <code>Llama 3.1 405B</code> in 4-bit quantization weighs <code>~228 GiB</code>, which is <code>12 GiB</code> under <code>MS-J</code>'s <code>240.0 GiB</code> Metal cap. What happens the moment you open a <code>128K</code>-token repository session on it?</p>
+<details><summary>See the memory-bandwidth and KV math</summary>
+<p>Because all 126 layers of <code>405B</code> are dense (<code>8</code> KV heads, <code>128</code> head dimension), a single <code>128K</code> context needs <strong><code>~63 GiB</code></strong> in 16-bit floating-point (FP16) KV cache (or <code>~31 GiB</code> even with 8-bit KV quantization). Total Metal demand jumps to <code>260–290 GiB</code>, triggering an immediate HTTP (Hypertext Transfer Protocol) <code>507</code> OOM (Out Of Memory) rejection or stalling macOS into NVMe swap. Even at short context, every single output token has to read all <code>~228 GB</code> of weights across memory bandwidth, capping generation at <strong><code>~3.5–5 tok/s</code></strong> — <code>5 to 7 minutes</code> for a 1,500-token answer.</p>
+</details>
+</div>
+
+<figure class="fig" aria-labelledby="f4-cap">
+<svg viewBox="0 0 900 370" role="img" aria-labelledby="f4-title f4-desc">
+<title id="f4-title">Empirical throughput and --no-think repair latency calibration on MS-J</title>
+<desc id="f4-desc">Left panel compares measured single-stream decode throughput on MS-J (Apple M5 Ultra, 256 GiB, temperature=0, max_tokens=256, 3-run warm median): Llama 3.1 405B dense 4-bit (~4.0 tok/s, OOMs at 128K Key-Value cache), Qwen3.8-27B on TensorFold 1.3.7 (38.8 tok/s), Qwen3.8-27B on in-process oMLX 0.8.4 (41.2 tok/s), Qwen3.8-Flash-Next-4bit MoE Manager on oMLX (114.9 tok/s solo, 109.7 tok/s with idle Splash), and Qwen3.8-27B on oMLX 0.8.4 plus Splash 1.7.4 with DFlash2 and Apple Neural Engine Feed-Forward Network offload (203.3 tok/s single-stream, 365.1 tok/s across 2 concurrent short requests). Right panel compares bounded 1-file repair wall-clock latency: hidden chain-of-thought ON burns 1,200 to 2,000 tokens over 12 to 25+ seconds, whereas --no-think (enable_thinking: false) emits a 40 to 90 token diff verified by compiler and test gates in 3.11 to 3.50 seconds.</desc>
+
+<rect x="14" y="16" width="482" height="338" rx="10" class="box"/>
+<text x="28" y="40" class="b">Decode Speed on MS-J (tok/s · 240 GiB Metal)</text>
+<text x="28" y="58" class="xs">Warm 3-run median · temperature=0 · max_tokens=256</text>
+
+<text x="28" y="92" class="sm b">Llama 3.1 405B (Dense)</text>
+<text x="28" y="108" class="xs">~228 GiB · OOMs (Out Of Memory) @ 128K</text>
+<rect x="236" y="80" width="8" height="28" rx="4" class="bad"/>
+<text x="252" y="99" class="xs f-bad b">~4.0 tok/s (Rejected)</text>
+
+<text x="28" y="144" class="sm b">27B · TensorFold 1.3.7</text>
+<text x="28" y="160" class="xs">Standalone · no drafter</text>
+<rect x="236" y="132" width="28" height="28" rx="4" class="box"/>
+<text x="272" y="151" class="xs">38.8 tok/s (32.6 ms TTFT)</text>
+
+<text x="28" y="196" class="sm b">27B · oMLX 0.8.4 (in-proc)</text>
+<text x="28" y="212" class="xs">MLX (Machine Learning) Metal</text>
+<rect x="236" y="184" width="30" height="28" rx="4" class="box"/>
+<text x="274" y="203" class="xs">41.2 tok/s (148.8 ms TTFT)</text>
+
+<text x="28" y="248" class="sm b">Qwen3.8-Flash-Next (MoE)</text>
+<text x="28" y="264" class="xs">Mixture-of-Experts · 103.9 GiB</text>
+<rect x="236" y="236" width="83" height="28" rx="4" class="acc"/>
+<text x="327" y="255" class="xs b">114.9 tok/s (Manager)</text>
+
+<text x="28" y="302" class="sm b">Qwen3.8-27B + Splash 1.7.4</text>
+<text x="28" y="318" class="xs">DFlash2 + ANE (Apple Neural Engine)</text>
+<rect x="236" y="290" width="146" height="28" rx="4" class="good"/>
+<text x="390" y="305" class="xs f-good b">203.3 tok/s (4.93x)</text>
+<text x="390" y="321" class="xs f-good">365.1 tok/s @ 2x burst</text>
+
+<text x="28" y="343" class="xs">TTFT = Time To First Token. Flash-Next runs 109.7 tok/s when Splash sits idle.</text>
+
+<rect x="508" y="16" width="378" height="338" rx="10" class="box"/>
+<text x="524" y="40" class="b">Worker Thinking Spiral vs. --no-think</text>
+<text x="524" y="58" class="xs">Bounded 1-file checked repair on Qwen3.8-27B</text>
+
+<rect x="524" y="76" width="346" height="116" rx="8" class="bad"/>
+<text x="697" y="100" text-anchor="middle" class="b">Default Thinking (&lt;think&gt; ON)</text>
+<text x="697" y="122" text-anchor="middle" class="xs">Spends 1,200–2,000 hidden reasoning tokens</text>
+<text x="697" y="142" text-anchor="middle" class="xs">over-analyzing trivial syntax; often talks</text>
+<text x="697" y="160" text-anchor="middle" class="xs">itself into rewriting surrounding functions</text>
+<text x="697" y="180" text-anchor="middle" class="xs f-bad b">Wall clock: 12s – 25s+ per repair turn</text>
+
+<rect x="524" y="206" width="346" height="132" rx="8" class="good"/>
+<text x="697" y="230" text-anchor="middle" class="b">--no-think (enable_thinking: false)</text>
+<text x="697" y="252" text-anchor="middle" class="xs">Emits 40–90 tokens (pure &lt;&lt;&lt;OLD diff block);</text>
+<text x="697" y="272" text-anchor="middle" class="xs">offloads verification to the real compiler</text>
+<text x="697" y="290" text-anchor="middle" class="xs">and --test-cmd instead of hallucinated trace</text>
+<text x="697" y="312" text-anchor="middle" class="xs f-good b">Wall clock: 3.11s – 3.50s full loop!</text>
+<text x="697" y="329" text-anchor="middle" class="xs">Works today · Verified by Gate 3 leak test</text>
+</svg>
+<figcaption id="f4-cap">Figure 5. Measured engine benchmarks (<code>docs/MODEL_SELECTION.md</code>) and worker reasoning calibration on <code>MS-J</code>. Sparse MoE routing + <code>Splash</code> DFlash2 speculative decoding + <code>--no-think</code> turn slow local inference into a sub-4-second edit-compile-test loop.</figcaption>
+</figure>
+
+<h3>Why <code>Splash 1.7.4</code> jumped <code>Qwen3.8-27B</code> from <code>41.2</code> to <code>203.3 tok/s</code></h3>
+<p>Choosing checkpoints was only half the calibration; the serving runtime changed worker speed by nearly 5x. We ran warm 3-run median benchmarks on <code>MS-J</code> (<code>temperature=0</code>, <code>max_tokens=256</code>, <code>enable_thinking: false</code>, identical Ruby coding prompt) across three engines<sup><a href="#n2">2</a></sup>:</p>
+
+<div class="scroll"><table>
+<tr><th>Checkpoint / Workload on <code>MS-J</code></th><th>In-Process <code>oMLX 0.8.4</code></th><th><code>TensorFold 1.3.7</code></th><th><code>oMLX 0.8.4</code> + <code>Splash 1.7.4</code></th><th>Active decision in <code>lcode</code></th></tr>
+<tr><td><code>Qwen3.8-27B-MLX-6bit</code> (256-tok single stream)</td><td class="n"><code>41.2 tok/s</code> (<code>148.8 ms</code> TTFT [Time To First Token])</td><td class="n"><code>38.8 tok/s</code> (<code>32.6 ms</code> TTFT)</td><td class="n"><strong><code>203.3 tok/s</code></strong> (<code>35.6 ms</code> TTFT)</td><td><strong>Adopted:</strong> <code>Splash</code> (<code>DFlash2</code> + ANE [Apple Neural Engine] FFN [Feed-Forward Network]) as <code>oMLX</code> external engine (<strong>4.93x faster</strong>)</td></tr>
+<tr><td><code>Qwen3.8-27B-MLX-6bit</code> (2 concurrent short requests)</td><td class="n"><code>64.5 tok/s</code> aggregate</td><td class="n">n/a (no drafter)</td><td class="n"><strong><code>365.1 tok/s</code></strong> aggregate</td><td>Powers parallel <code>lcode delegate</code> worker fan-out</td></tr>
+<tr><td><code>Qwen3.8-27B-MLX-6bit</code> (2 concurrent ~32K prompts)</td><td class="n"><code>38.7 s</code> (<code>~1,820 tok/s</code> prefill)</td><td class="n">n/a</td><td class="n"><strong><code>35.7 s</code></strong> (<code>~1,830 tok/s</code> prefill)</td><td>Prefill serializes on both engines; keep prompts bounded via <code>lcode view</code></td></tr>
+<tr><td><code>Qwen3.8-Flash-Next-4bit</code> (<code>103.9 GiB</code> MoE Manager)</td><td class="n"><strong><code>114.9 tok/s</code></strong> (<code>109.7</code> w/ Splash idle)</td><td>Failed (<code>MissingFlashTensor</code>)</td><td>Unsupported (needs GGUF [GPT-Generated Unified Format])</td><td><strong>Adopted:</strong> in-process <code>oMLX</code> (<code>~4.5%</code> Splash co-residency cost)</td></tr>
+<tr><td><code>GLM-5.3-Flash-oQ4e-mtp</code> (<code>173.6 GiB</code> Heavyweight)</td><td>Supported (<code>0.65</code> MoE offload + MTP [Multi-Token Prediction])</td><td>Refused (<code>OverMemoryLimit</code> &gt;70%)</td><td>Unsupported</td><td><strong>Adopted:</strong> exclusive <code>oMLX</code> mode (<code>lcode --glm</code>)</td></tr>
+</table></div>
+
+<p>One measurement trap caught us early in calibration: a run taken seconds after an <code>oMLX</code> restart recorded <code>68–70 tok/s</code> on <code>Flash-Next</code> because <code>Splash</code> was still finishing Neural Engine setup in the background. Once settled, <code>Flash-Next</code> ran steadily at <code>109.7 tok/s</code> with <code>Splash</code> co-resident versus <code>114.9 tok/s</code> with <code>Splash</code> unloaded (<code>~4.5%</code> overhead, barely above <code>~2%</code> run-to-run noise). In <code>profiles/ultra-256g.json</code>, <code>lcode</code> enables <code>Splash</code> automatically when both the <code>splash</code> launcher and <code>incoai/Qwen3.8-27B-DFlash2</code> draft weights are present on disk, falling back cleanly to in-process <code>oMLX</code> otherwise.</p>
+
+<h3>Why <code>--no-think</code> stops workers from talking themselves out of a two-line fix</h3>
+<p>Hybrid reasoning models like <code>Qwen3.8</code> shine when the Manager is diagnosing a subtle multi-file race condition. On a bounded <code>&lt;= 50</code>-line worker patch, though, hidden chain-of-thought (<code>&lt;think&gt;...&lt;/think&gt;</code>) hurt both latency and accuracy: the <code>27B</code> worker would burn <code>1,200–2,000</code> thinking tokens second-guessing edge cases outside its scope and talk itself into refactoring neighboring functions. Passing <code>--no-think</code> (<code>lcode config --worker-no-think true</code>) injects <code>chat_template_kwargs: {enable_thinking: false}</code> (<code>src/router.hey</code> line 384), verified on every <code>lcode doctor</code> run by Gate 3's leak check (<code>src/opencode_cfg.hey</code> line 722). Instead of paying the model to simulate a compiler in prose, we let the real compiler and <code>--test-cmd</code> tell it whether the 3-line patch worked — cutting full repair wall time to <strong><code>3.11–3.50s</code></strong>.</p>
+
+<h2 id="unseen-hey">6. What happens when a local model edits a language it never saw in pretraining?</h2>
+<p><span class="badge b-works">Works today</span></p>
+<p>On Python, Ruby, JavaScript, and C (<code>MovingAverage</code>, shell scripts, standard web glue), <code>Qwen3.8</code> + <code>QwenHarness</code> nailed checked repairs straight out of the box. Then we pointed <code>lcode</code> at <code>.hey</code> source files — a language with <strong>zero</strong> files in any open-weight model's pretraining corpus — and hit two sharp, repeatable failure modes<sup><a href="#n3">3</a></sup>:</p>
+<ol>
+<li><strong>Vague prompts hallucinated foreign syntax and compiler side tables:</strong> asked loosely to <em>"write a Hey module mapping opcodes to C helpers"</em>, <code>Qwen3.8-27B</code> invented a Go/TypeScript/Python mashup (<code>func resolve(op: string) -&gt; string { ... }</code>, <code>const opMap</code>, <code>raise Exception(...)</code>) and built a string-keyed C-symbol side table that violates Hey's one-way compiler pipeline.</li>
+<li><strong>Missing value-semantics rules silently discarded list updates:</strong> even <code>103.9 GiB</code> <code>Qwen3.8-Flash-Next</code>, when shown basic <code>fn ... end</code> block syntax without Hey's persistent collection rules, wrote <code>push(result, delta)</code> assuming JavaScript/Ruby in-place mutation. The file compiled cleanly, threw away the returned <code>List</code>, and returned <code>[]</code> at runtime!</li>
+</ol>
+
+<div class="split">
+<div>
+<p class="cap">Uncoached <code>Qwen3.8</code> on unseen <code>.hey</code> (silent bug)</p>
+<pre><code><span class="out">fn collect_deltas(samples)
+  let result = []
+  let i = 1
+  while i &lt; len(samples)
+    let delta = samples[i] - samples[i - 1]
+    push(result, delta)   # BUG: Hey Lists are persistent!
+    set i = i + 1         # Returned List is discarded -&gt; []
+  end
+  return result
+end</span></code></pre>
+</div>
+<div>
+<p class="cap">Grounded via <code>lcode-hey repair</code> (verified in <code>3.11s</code>)</p>
+<pre><code><span class="out">&lt;&lt;&lt;OLD
+    push(result, delta)
+===
+    set result = push(result, delta)
+&gt;&gt;&gt;</span>
+<span class="out"># 1. hey-coach brief supplied persistent set xs = push(xs, v)
+# 2. Qwen3.8-27B --no-think emitted 3-line anchor patch
+# 3. hey-coach check + Minispec green on Attempt 1 (3.11s)!</span></code></pre>
+</div>
+</div>
+
+<h3>Pair <code>lcode</code> with <code>hey-coach</code> and the compiler smell Transformer for 3.1-second Hey repairs</h3>
+<p>General ACI tools (<code>view</code>, <code>grep-summary</code>, <code>checked_edit</code>) prevent mechanical file corruption, but they can't invent domain priors a model never learned. Rather than fine-tuning <code>125 GiB</code> of weights every time Hey's compiler evolves, we closed the loop with two tiny, fast <code>hey_ml</code> (Hey Machine Learning) neural coaches wired directly around <code>lcode</code>:</p>
+
+<figure class="fig" aria-labelledby="f5-cap">
+<svg viewBox="0 0 900 325" role="img" aria-labelledby="f5-title f5-desc">
+<title id="f5-title">Closing the unseen-language loop in 3.1 seconds with lcode-hey, hey-coach, and the Smell Transformer</title>
+<desc id="f5-desc">Top red banner shows raw Qwen3.8 without Hey domain priors emitting foreign Go/TypeScript syntax, discarding persistent push(result, delta) returns, or inventing stringly-typed compiler side tables. Below, the 4-stage lcode-hey repair pipeline: Stage 1 (hey-coach brief, Guide 8) injects compact Hey grammar, persistent set xs = push(xs, v) invariants, and task-matched code blueprints; Stage 2 (lcode Qwen3.8-27B --no-think) generates an exact OLD/NEW patch at 203.3 tok/s for $0 API cost; Stage 3 runs the triple acceptance gate (hey build syntax check, hey-coach check 98.84% 5-class / 100.0% binary hey_ml Transformer, hey_compiler_smell_transformer.hey requiring PASS_CLEAN_ONE_WAY_IR from Compiler 6, plus the hermetic Minispec test); Stage 4 commits verified idiomatic .hey in 3.11 seconds.</desc>
+<defs><marker id="ar5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--mid)"/></marker>
+<marker id="ar5g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--good)"/></marker></defs>
+
+<rect x="14" y="14" width="872" height="64" rx="8" class="bad"/>
+<text x="450" y="36" text-anchor="middle" class="b">Without domain priors (0 .hey files in Qwen3.8 pretraining):</text>
+<text x="450" y="57" text-anchor="middle" class="xs">Emits Go/TypeScript func/const, discards persistent push(result, delta) -&gt; [], or builds forbidden string side tables.</text>
+
+<rect x="14" y="98" width="198" height="148" rx="8" class="vio"/>
+<text x="113" y="122" text-anchor="middle" class="b">1. Pre-Edit Grounding</text>
+<text x="113" y="142" text-anchor="middle" class="xs mono">hey-coach brief</text>
+<text x="113" y="162" text-anchor="middle" class="xs">Injects Hey grammar,</text>
+<text x="113" y="180" text-anchor="middle" class="xs mono">set xs = push(xs, v),</text>
+<text x="113" y="198" text-anchor="middle" class="xs">+ 10-line exemplar</text>
+<text x="113" y="224" text-anchor="middle" class="xs f-vio b">See Guide 8</text>
+
+<path d="M212,172H236" class="ln" marker-end="url(#ar5)"/>
+
+<rect x="238" y="98" width="198" height="148" rx="8" class="acc"/>
+<text x="337" y="122" text-anchor="middle" class="b">2. Local Worker Patch</text>
+<text x="337" y="142" text-anchor="middle" class="xs mono">lcode -&gt; Qwen3.8-27B</text>
+<text x="337" y="162" text-anchor="middle" class="xs mono">--no-think @ 203 tok/s</text>
+<text x="337" y="182" text-anchor="middle" class="xs mono">&lt;&lt;&lt;OLD ... === ... &gt;&gt;&gt;</text>
+<text x="337" y="202" text-anchor="middle" class="xs">$0 token cost · 0 GiB</text>
+<text x="337" y="224" text-anchor="middle" class="xs">client model RAM</text>
+
+<path d="M436,172H460" class="ln" marker-end="url(#ar5)"/>
+
+<rect x="462" y="98" width="232" height="148" rx="8" class="warnb"/>
+<text x="578" y="122" text-anchor="middle" class="b">3. Coach + Smell + Test Gate</text>
+<text x="578" y="144" text-anchor="middle" class="xs">• hey build syntax/types</text>
+<text x="578" y="163" text-anchor="middle" class="xs">• hey-coach check (98.84% val)</text>
+<text x="578" y="182" text-anchor="middle" class="xs">• Smell Transformer (clean IR)</text>
+<text x="578" y="201" text-anchor="middle" class="xs">• Hermetic Minispec assertion</text>
+<text x="578" y="224" text-anchor="middle" class="xs b">Guide 8 + Compiler 6</text>
+
+<path d="M694,172H718" class="ln-good" marker-end="url(#ar5g)"/>
+
+<rect x="720" y="98" width="166" height="148" rx="8" class="good"/>
+<text x="803" y="122" text-anchor="middle" class="b">4. Idiomatic .hey</text>
+<text x="803" y="146" text-anchor="middle" class="b f-good">3.11s wall clock</text>
+<text x="803" y="168" text-anchor="middle" class="xs">1 attempt (or instant</text>
+<text x="803" y="186" text-anchor="middle" class="xs">rollback + rescue)</text>
+<text x="803" y="224" text-anchor="middle" class="xs f-good b">Works today</text>
+
+<text x="14" y="276" class="xs">Division of labor: frontier coordinators own cross-pass AST (Abstract Syntax Tree) -&gt; HIR (High-level Intermediate Representation) -&gt;</text>
+<text x="14" y="294" class="xs">SSA-MIR (Static Single Assignment Mid-level Intermediate Representation) architecture; lcode-hey owns bounded &lt;=50-line edits and specs.</text>
+</svg>
+<figcaption id="f5-cap">Figure 6. How <code>lcode-hey repair</code> pairs <code>lcode</code>'s fast local <code>Qwen3.8-27B</code> worker with <code>hey-coach</code> (<a href="hey-guide-lcode-coach-8.html">Guide 8</a>) and the compiler smell Transformer (<a href="hey-compiler-smell-auditor-6.html">Compiler 6</a>) to turn zero-pretraining hallucinations into verified <code>3.11s</code> repairs.</figcaption>
+</figure>
+
+<ul>
+<li><strong>Pre-edit grounding and post-edit style gate (<a href="hey-guide-lcode-coach-8.html">Guide 8: Writing idiomatic Hey with hey-coach and lcode-hey</a>):</strong> <code>lcode-hey</code> (<code>hey_lcode_coach</code> <code>v0.2.0</code>) prepends <code>hey-coach brief</code> (file-aware Hey syntax, SDS [Simple Dynamic Strings] rules, persistent <code>set xs = push(xs, v)</code> invariants, and task-routed code blueprints) before calling <code>lcode</code>, then gates <code>--test-cmd</code> with <code>hey-coach check</code> — a trained <code>hey_ml</code> Transformer achieving <code>98.84%</code> 5-class and <code>100.0%</code> binary held-out accuracy on unidiomatic <code>.hey</code> and discarded persistent updates.</li>
+<li><strong>Compiler architecture smell gate (<a href="hey-compiler-smell-auditor-6.html">Compiler 6: Catching compiler smells with a hey_ml Transformer</a>):</strong> when <code>lcode</code> touches compiler or LLVM (Low Level Virtual Machine compiler backend) <code>.ll</code> files, <code>hey_compiler_smell_transformer.hey</code> (trained on a 45-assertion curriculum across <code>v592a..v613a</code>) enforces <code>[PASS_CLEAN_ONE_WAY_IR]</code>, rejecting stringly-typed <code>role == '...'</code> switches, redundant AST (Abstract Syntax Tree) walks, and Perceus call-boundary deep clones before the edit can pass Gate 3.</li>
+</ul>
+
+<section class="notes" id="notes" aria-labelledby="notes-h">
+<h2 id="notes-h">Trace every measurement on this page to its source file</h2>
+<ol>
+<li id="n1">Native Hey CLI implementation (<code>tooling/lcode/src/*.hey</code>: <code>lcode.hey</code>, <code>router.hey</code>, <code>qwen_harness.hey</code>, <code>hardware.hey</code>, <code>omlx.hey</code>, <code>tunnel.hey</code>, <code>ui_server.hey</code>, <code>telemetry.hey</code>, <code>opencode_cfg.hey</code>) and Hey <code>0.99.612a</code> -&gt; <code>v0.99.613a</code> POSIX shim note: <code>tooling/lcode/README.md</code> lines 3–6 and <code>profiles/ultra-256g.json</code>.</li>
+<li id="n2">Unified Memory budgets (<code>256.0 GiB</code> total, <code>240.0 GiB</code> Metal cap, <code>103.9 GiB</code> <code>Qwen3.8-Flash-Next-4bit</code>, <code>21.2 GiB</code> <code>Qwen3.8-27B-MLX-6bit</code>, <code>173.6 GiB</code> <code>GLM-5.3-Flash-oQ4e-mtp</code>, <code>1.2 GiB</code> <code>embeddinggemma-2-oQ8e</code>, <code>2.1 GiB</code> <code>Qwen3-Reranker-4B</code>) and 3-run warm median engine benchmarks (<code>oMLX 0.8.4</code> vs. <code>Splash 1.7.4</code> vs. <code>TensorFold 1.3.7</code>, plus <code>Llama 3.1 405B</code> KV/bandwidth calculations): <code>tooling/lcode/docs/MODEL_SELECTION.md</code> §§1–5.</li>
+<li id="n3">Empirical <code>.hey</code> failure modes (foreign <code>func</code>/<code>const</code> hallucination, discarded persistent <code>push(result, delta)</code>, <code>3.11s</code> 1-turn <code>lcode repair</code> fix) and <code>hey_lcode_coach</code> <code>v0.2.0</code> (<code>models/eval_report.json</code>: <code>98.84%</code> 5-class / <code>100.0%</code> binary held-out accuracy, 8-blueprint router; earlier <code>v0.1.0</code> snapshot @ <code>02f5697</code> recorded in <code>skills/hardware-aware-lcode-orchestration/SKILL.md</code> §§2–3) + <code>hey_compiler_smell_transformer.hey</code> workflow.</li>
+</ol>
+</section>
+
+<footer>
+<h3>Check what works today across the <code>lcode</code> stack</h3>
+<div class="scroll"><table>
+<tr><th>Capability</th><th>Source module</th><th>Status</th></tr>
+<tr><td>Persistent <code>oMLX</code> LaunchAgent (<code>127.0.0.1:8000</code>), 4-model co-residency, and on-demand <code>GLM-5.3</code> swap</td><td><code>src/omlx.hey</code>, <code>profiles/ultra-256g.json</code></td><td><span class="badge b-works">Works today</span></td></tr>
+<tr><td>Thin <code>0.0 GiB</code> Darwin &amp; Linux SSH loopback tunnel supervisor (<code>127.0.0.1:18000</code>), backoff &amp; Ollama fallback</td><td><code>src/tunnel.hey</code>, <code>src/hardware.hey</code></td><td><span class="badge b-works">Works today</span></td></tr>
+<tr><td>Streaming <code>direct</code>, OS-subprocess <code>delegate</code>, and 3-gate <code>QwenHarness</code> <code>repair</code> + Studio Control Deck (<code>:8010</code>)</td><td><code>src/router.hey</code>, <code>src/qwen_harness.hey</code>, <code>src/ui_server.hey</code></td><td><span class="badge b-works">Works today</span></td></tr>
+<tr><td>5-gate <code>lcode doctor</code> / <code>verify</code> including macOS kernel Seatbelt airgap (<code>sandbox-exec</code>) probe</td><td><code>src/opencode_cfg.hey</code>, <code>src/seatbelt_search.hey</code></td><td><span class="badge b-works">Works today</span></td></tr>
+<tr><td>Replacing remaining POSIX <code>argv</code> (<code>nohup</code>, <code>kill</code>, <code>chmod</code>) and LAN <code>nc -G</code> shims with native Hey stdlib calls</td><td><code>src/util.hey</code>, <code>src/hardware.hey</code></td><td><span class="badge b-partly">Partly works</span> (bridges <code>0.99.612a</code> -&gt; <code>v0.99.613a</code>)</td></tr>
+</table></div>
+<h3>Pick what to run or read next</h3>
+<ul>
+<li><a href="hey-guide-lcode-coach-8.html">Guide 8: Writing idiomatic Hey with hey-coach and lcode-hey</a> — how <code>hey-coach brief</code> and the <code>98.84%</code>-accurate <code>hey_ml</code> coach keep local <code>Qwen3.8</code> edits idiomatic.</li>
+<li><a href="hey-compiler-smell-auditor-6.html">Compiler 6: Catching compiler smells with a hey_ml Transformer</a> — how the sequence Transformer gates HIR (High-level Intermediate Representation), MIR (Mid-level Intermediate Representation), and LLVM <code>.ll</code> diffs inside <code>--test-cmd</code>.</li>
+<li><a href="hey-guide-build-and-deploy-7.html">Guide 7: Build and deploy Hey programs</a> — why <code>hey build</code> produces single-file native executables with millisecond startup for tools like <code>lcode</code>.</li>
+<li><a href="index.html">All articles</a></li>
+</ul>
+</footer>
+</div>
+</body>
+</html>
