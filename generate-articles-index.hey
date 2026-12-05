@@ -1,5 +1,7 @@
 #!/usr/bin/env hey
 
+import 'stdlib:Binary'
+import 'stdlib:Bytes'
 import 'stdlib:Cli'
 import 'stdlib:Files'
 import 'stdlib:Text'
@@ -66,11 +68,195 @@ module ArticlesIndex
 
   private fn meta_value(content, name)
     let marker = '<meta name="' + name + '" content="'
-    return ArticlesIndex.find_between(content, marker, '"')
+    return ArticlesIndex.unescape_html(ArticlesIndex.find_between(content, marker, '"'))
   end
 
   private fn extract_title(content)
-    return ArticlesIndex.find_between(content, '<title>', '</title>')
+    return ArticlesIndex.unescape_html(ArticlesIndex.find_between(content, '<title>', '</title>'))
+  end
+
+  private fn ascii_space_byte?(b)
+    return b == 32 or (b >= 9 and b <= 13)
+  end
+
+  private fn digit_byte?(b)
+    return b >= 48 and b <= 57
+  end
+
+  private fn hex_digit_value(b)
+    if b >= 48 and b <= 57
+      return b - 48
+    end
+    if b >= 65 and b <= 70
+      return b - 65 + 10
+    end
+    if b >= 97 and b <= 102
+      return b - 97 + 10
+    end
+    return -1
+  end
+
+  private fn codepoint_to_utf8(cp)
+    if cp < 0 or cp > 1114111 or (cp >= 55296 and cp <= 57343)
+      return ''
+    end
+    if cp <= 127
+      return Bytes.decode(Binary.from_integers([cp]), 'utf-8')
+    end
+    if cp <= 2047
+      let b0 = 192 + (cp / 64)
+      let b1 = 128 + (cp % 64)
+      return Bytes.decode(Binary.from_integers([b0, b1]), 'utf-8')
+    end
+    if cp <= 65535
+      let b0 = 224 + (cp / 4096)
+      let b1 = 128 + ((cp / 64) % 64)
+      let b2 = 128 + (cp % 64)
+      return Bytes.decode(Binary.from_integers([b0, b1, b2]), 'utf-8')
+    end
+    let b0 = 240 + (cp / 262144)
+    let b1 = 128 + ((cp / 4096) % 64)
+    let b2 = 128 + ((cp / 64) % 64)
+    let b3 = 128 + (cp % 64)
+    return Bytes.decode(Binary.from_integers([b0, b1, b2, b3]), 'utf-8')
+  end
+
+  private fn decode_entity(token)
+    if token == 'amp'
+      return {ok: true, text: '&'}
+    end
+    if token == 'lt'
+      return {ok: true, text: '<'}
+    end
+    if token == 'gt'
+      return {ok: true, text: '>'}
+    end
+    if token == 'quot'
+      return {ok: true, text: '"'}
+    end
+    if token == 'apos'
+      return {ok: true, text: "'"}
+    end
+    if token == 'ndash'
+      return {ok: true, text: '–'}
+    end
+    if token == 'mdash'
+      return {ok: true, text: '—'}
+    end
+    if len(token) >= 2 and Text.byte_at(token, 0) == 35
+      let first = Text.byte_at(token, 1)
+      if first == 120 or first == 88
+        if len(token) < 3
+          return {ok: false, text: ''}
+        end
+        let cp = 0
+        let i = 2
+        while i < len(token)
+          let hv = ArticlesIndex.hex_digit_value(Text.byte_at(token, i))
+          if hv < 0
+            return {ok: false, text: ''}
+          end
+          set cp = cp * 16 + hv
+          if cp > 1114111
+            return {ok: false, text: ''}
+          end
+          set i = i + 1
+        end
+        let encoded = ArticlesIndex.codepoint_to_utf8(cp)
+        if encoded != ''
+          return {ok: true, text: encoded}
+        end
+        return {ok: false, text: ''}
+      else
+        let cp = 0
+        let i = 1
+        while i < len(token)
+          let b = Text.byte_at(token, i)
+          if not ArticlesIndex.digit_byte?(b)
+            return {ok: false, text: ''}
+          end
+          set cp = cp * 10 + (b - 48)
+          if cp > 1114111
+            return {ok: false, text: ''}
+          end
+          set i = i + 1
+        end
+        let encoded = ArticlesIndex.codepoint_to_utf8(cp)
+        if encoded != ''
+          return {ok: true, text: encoded}
+        end
+        return {ok: false, text: ''}
+      end
+    end
+    return {ok: false, text: ''}
+  end
+
+  private fn unescape_html(value)
+    if Text.find(value, '&') < 0
+      return value
+    end
+    let n = len(value)
+    let parts = []
+    let seg_start = 0
+    let i = 0
+    while i < n
+      if Text.byte_at(value, i) == 38
+        let semi = -1
+        let j = i + 1
+        let limit = i + 12
+        if limit > n
+          set limit = n
+        end
+        while j < limit and semi < 0
+          let jb = Text.byte_at(value, j)
+          if jb == 59
+            set semi = j
+          else
+            if jb == 38 or jb == 60 or ArticlesIndex.ascii_space_byte?(jb)
+              set j = limit
+            else
+              set j = j + 1
+            end
+          end
+        end
+        if semi > i + 1
+          let entity_body = Text.slice(value, i + 1, semi - i - 1)
+          let decoded = ArticlesIndex.decode_entity(entity_body)
+          if decoded.ok
+            if i > seg_start
+              set parts = push(parts, Text.slice(value, seg_start, i - seg_start))
+            end
+            set parts = push(parts, decoded.text)
+            set i = semi + 1
+            set seg_start = i
+          else
+            set i = i + 1
+          end
+        else
+          set i = i + 1
+        end
+      else
+        set i = i + 1
+      end
+    end
+    if len(parts) == 0
+      return value
+    end
+    if seg_start < n
+      set parts = push(parts, Text.slice(value, seg_start, n - seg_start))
+    end
+    return Text.join(parts, '')
+  end
+
+  private fn escape_html_text(value)
+    let escaped = Text.replace_all(value, '&', '&amp;')
+    set escaped = Text.replace_all(escaped, '<', '&lt;')
+    set escaped = Text.replace_all(escaped, '>', '&gt;')
+    return escaped
+  end
+
+  private fn escape_html_attr(value)
+    return Text.replace_all(ArticlesIndex.escape_html_text(value), '"', '&quot;')
   end
 
   private fn stem(filename)
@@ -263,10 +449,13 @@ module ArticlesIndex
   end
 
   private fn article_item_lines(article)
+    let esc_href = ArticlesIndex.escape_html_attr(article.filename)
+    let esc_title = ArticlesIndex.escape_html_text(article.title)
+    let esc_desc = ArticlesIndex.escape_html_text(article.desc)
     return [
       '    <li>',
-      %qq(      <a href="#{article.filename}">#{article.title}</a>),
-      %qq(      <p class="desc">#{article.desc}</p>),
+      %qq(      <a href="#{esc_href}">#{esc_title}</a>),
+      %qq(      <p class="desc">#{esc_desc}</p>),
       '    </li>'
     ]
   end
@@ -386,7 +575,7 @@ module ArticlesIndex
       '  New to Hey? Begin with <a href="hey-guide-start-here-first-steps-1.html">Start here: First steps (Guide 1)</a>,',
       '  or use the <a href="hey-docs-index.html">Hey docs index</a> for topics and section links.',
       '  Earlier essays retain their original version context.',
-      '  The published release is 0.99.610a.</p>',
+      '  The published release is 0.99.613a.</p>',
       ...sections,
       '  <footer>&copy; 2014&ndash;2027 JayTeeSF. All rights reserved.</footer>',
       '</main>',

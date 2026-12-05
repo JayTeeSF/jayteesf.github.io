@@ -1,6 +1,7 @@
 #!/usr/bin/env ruby
 # frozen_string_literal: true
 
+require "cgi"
 require "pathname"
 
 class ArticlesIndex
@@ -53,14 +54,26 @@ class ArticlesIndex
       .sort_by { |path| path.basename.to_s }
   end
 
+  def unescape_html(value)
+    CGI.unescapeHTML(value)
+  end
+
+  def escape_html_text(value)
+    value.gsub("&", "&amp;").gsub("<", "&lt;").gsub(">", "&gt;")
+  end
+
+  def escape_html_attr(value)
+    escape_html_text(value).gsub('"', "&quot;")
+  end
+
   def extract_meta(content, name)
     match = content.match(/<meta\s+name="#{Regexp.escape(name)}"\s+content="(.*?)"\s*>/m)
-    match && match[1]
+    match && unescape_html(match[1])
   end
 
   def extract_title(content)
     match = content.match(%r{<title>(.*?)</title>}m)
-    match && match[1]
+    match && unescape_html(match[1])
   end
 
   # An index entry may legitimately differ from the page's own <title>: a
@@ -135,8 +148,8 @@ class ArticlesIndex
   def article_item(article)
     [
       "    <li>",
-      %(      <a href="#{article[:filename]}">#{article[:title]}</a>),
-      %(      <p class="desc">#{article[:desc]}</p>),
+      %(      <a href="#{escape_html_attr(article[:filename])}">#{escape_html_text(article[:title])}</a>),
+      %(      <p class="desc">#{escape_html_text(article[:desc])}</p>),
       "    </li>"
     ]
   end
@@ -221,7 +234,7 @@ class ArticlesIndex
       '  New to Hey? Begin with <a href="hey-guide-start-here-first-steps-1.html">Start here: First steps (Guide 1)</a>,',
       '  or use the <a href="hey-docs-index.html">Hey docs index</a> for topics and section links.',
       '  Earlier essays retain their original version context.',
-      '  The published release is 0.99.610a.</p>',
+      '  The published release is 0.99.613a.</p>',
       *sections,
       "  <footer>&copy; 2014&ndash;2027 JayTeeSF. All rights reserved.</footer>",
       "</main>",

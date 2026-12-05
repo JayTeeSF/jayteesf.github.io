@@ -1,490 +1,404 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
+<meta charset="utf-8">
 <meta name="article-index-title" content="Bootstrap 1: Building Hey&#39;s compiler from C">
-<meta name="article-date" content="2026-11">
-  <meta name="hey-docs-group" content="compiler">
-  <meta name="hey-docs-title" content="Building the compiler from C">
-  <meta name="hey-docs-purpose" content="Read the plan for a C seed that builds the first Hey compiler, with its status and measured sizes.">
-  <meta name="hey-docs-rank" content="25">
-  <meta name="article-bucket" content="articles">
-  <meta name="article-index-rank" content="06">
-  <meta name="article-index-desc" content="How a fresh machine gets its first Hey compiler: C printed from the same MIR records the LLVM back end reads, a small committed seed, and what the portable String does and does not cost.">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="A decision explainer: Hey's compiler bootstraps from C printed from physical MIR. Why one set of records and two printers, how the seed is checked, whether the runtime is C, and what the portable String costs.">
-  <meta name="article-desc" content="A decision explainer. Hey's compiler is written in Hey, so a fresh machine needs a first compiler. That first compiler will come from C printed from physical MIR, the same records the LLVM back end reads, committed as a small compressed seed and checked by rebuilding until the output stops changing.">
-  <title>Building Hey's Compiler from C</title>
-  <style>
-    :root {
-      color-scheme: light dark;
-      --border: rgba(128,128,128,0.35);
-      --muted: rgba(128,128,128,0.9);
-      --panel: rgba(128,128,128,0.10);
-      --code: rgba(128,128,128,0.16);
-      --hey: #2f7de1;
-      --hey-soft: rgba(47,125,225,0.18);
-      --warm: #e8912d;
-      --warm-soft: rgba(232,145,45,0.18);
-      --bad: #d9473f;
-      --bad-soft: rgba(217,71,63,0.16);
-      --good: #2e9e5b;
-      --good-soft: rgba(46,158,91,0.16);
-      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-      line-height: 1.6;
-    }
-    * { box-sizing: border-box; }
-    body { max-width: 980px; margin: 0 auto; padding: 2rem 1rem 5rem; background: Canvas; color: CanvasText; }
-    header { margin-bottom: 2.5rem; }
-    h1, h2, h3 { line-height: 1.2; }
-    h1 { margin-bottom: 0.5rem; font-size: clamp(2rem, 6vw, 3.2rem); }
-    h2 { margin-top: 3.2rem; padding-top: 0.5rem; border-top: 1px solid var(--border); }
-    h3 { margin-top: 2rem; }
-    a { text-underline-offset: 0.18em; }
-    .lede { max-width: 760px; font-size: 1.15rem; color: var(--muted); }
-    .tldr, .callout {
-      margin: 1.5rem 0 2rem;
-      padding: 1.1rem 1.25rem;
-      border: 2px solid var(--border);
-      border-radius: 0.7rem;
-      background: var(--panel);
-    }
-    .tldr h2, .callout h2, .callout h3 { margin: 0 0 0.75rem; padding: 0; border: 0; }
-    pre { overflow-x: auto; padding: 1rem; border: 1px solid var(--border); border-radius: 0.55rem; background: var(--code); line-height: 1.45; }
-    pre code { background: none; padding: 0; }
-    code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.95em; background: var(--code); padding: 0 0.25em; border-radius: 0.25em; overflow-wrap: anywhere; }
-    .table-wrap { overflow-x: auto; }
-    table { width: 100%; margin: 1rem 0 1.5rem; border-collapse: collapse; }
-    th, td { padding: 0.5rem 0.65rem; border: 1px solid var(--border); text-align: left; vertical-align: top; }
-    th { background: var(--panel); }
-    .muted { color: var(--muted); }
-    ul, ol { padding-left: 1.4rem; }
-    li { margin: 0.3rem 0; }
-    dfn { font-style: normal; font-weight: 700; }
-    footer { margin-top: 4rem; font-size: 0.95rem; color: var(--muted); }
-
-    figure { margin: 1.75rem 0 2.25rem; }
-    figure svg { width: 100%; height: auto; display: block; }
-    figcaption { margin-top: 0.6rem; font-size: 0.95rem; color: var(--muted); }
-    .dual-svg { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 0.9rem; }
-    svg text { fill: CanvasText; font-family: system-ui, -apple-system, sans-serif; }
-    svg .m { fill: var(--muted); }
-    svg .ln { stroke: CanvasText; stroke-opacity: 0.55; fill: none; stroke-width: 2; }
-    svg .box { fill: var(--panel); stroke: var(--border); }
-    svg .mir { fill: var(--hey-soft); stroke: var(--hey); }
-    svg .llvm { fill: var(--good-soft); stroke: var(--good); }
-    svg .c { fill: var(--warm-soft); stroke: var(--warm); }
-    svg .old { fill: var(--bad-soft); stroke: var(--bad); }
-
-    .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 0.9rem; margin: 1.25rem 0 2rem; }
-    .card { border: 1px solid var(--border); border-left-width: 6px; border-radius: 0.7rem; padding: 0.9rem 1rem; background: var(--panel); }
-    .card.decided { border-left-color: var(--good); }
-    .card.dropped { border-left-color: var(--bad); }
-    .card.open { border-left-color: var(--warm); }
-    .card h3 { margin: 0.35rem 0 0.35rem; font-size: 1.05rem; }
-    .card p { margin: 0.35rem 0 0; font-size: 0.95rem; }
-    .pill { display: inline-block; padding: 0.05rem 0.55rem; border-radius: 999px; font-size: 0.8rem; font-weight: 600; white-space: nowrap; border: 1px solid var(--border); }
-    .pill.decided { background: var(--good-soft); }
-    .pill.dropped { background: var(--bad-soft); }
-    .pill.open { background: var(--warm-soft); }
-    .qa { margin: 1.5rem 0; padding: 1rem 1.25rem; border-left: 6px solid var(--hey); background: var(--hey-soft); border-radius: 0 0.7rem 0.7rem 0; }
-    .qa p:first-child { margin-top: 0; }
-    .qa p:last-child { margin-bottom: 0; }
-    details { margin: 1rem 0; padding: 0.6rem 1rem; border: 1px solid var(--border); border-radius: 0.7rem; }
-    summary { cursor: pointer; font-weight: 700; padding: 0.3rem 0; }
-  </style>
+<meta name="article-date" content="2026-12">
+<meta name="hey-docs-group" content="compiler">
+<meta name="hey-docs-title" content="Building the compiler from C">
+<meta name="hey-docs-purpose" content="See how a bare machine builds Hey's self-hosted Pure-IR compiler from a 1,014-line C11 driver and a 4.7 MiB verified-MIR C seed.">
+<meta name="hey-docs-rank" content="25">
+<meta name="article-bucket" content="compiler">
+<meta name="article-index-rank" content="07">
+<meta name="article-index-desc" content="How a bare machine builds its first Hey compiler: 1,014-line Pure-C11 bootstrap.c, a 4.7 MiB C seed emitted from verified MIR by HeyMirC.hey, and the stage2 == stage3 fixed-point proof.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="How Hey bootstraps its self-hosted compiler from a 1,014-line Pure-C11 bootstrap.c driver and a 4.7 MiB C seed emitted by HeyMirC.hey from the same verified MIR records HeyMirLlvm.hey reads.">
+<meta name="article-desc" content="Hey's compiler is written in Hey, so a fresh machine needs a first compiler. In 0.99.613a, one C11 command compiles bootstrap.c, unpacks a 4.7 MiB verified-MIR C seed in memory, builds the native LLVM compiler, and verifies stage2 == stage3.">
+<title>Building Hey's Compiler from C</title>
+<style>
+:root,:root[data-theme="light"]{
+  --bg:#f7f6f2;--ink:#17181c;--mid:#3a3d46;--muted:#5b5f6a;--line:#d3d0c8;
+  --surface:#ffffff;--surface2:#efede7;--link:#1d4fb8;--acc:#1d4fb8;--acc-bg:#e7eefc;
+  --good:#17703a;--good-bg:#e3f3e8;--warn:#875700;--warn-bg:#fcf1d6;
+  --bad:#a8261d;--bad-bg:#fbe7e4;--code-bg:#f0eee8;--code-fg:#17181c
+}
+@media(prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    --bg:#121317;--ink:#ececf0;--mid:#cfd1d8;--muted:#a6a9b3;--line:#3b3d45;
+    --surface:#1b1c21;--surface2:#24262c;--link:#93b4ff;--acc:#93b4ff;--acc-bg:#1d2843;
+    --good:#82d69c;--good-bg:#183024;--warn:#efc56a;--warn-bg:#382d17;
+    --bad:#ff958a;--bad-bg:#3a1e1b;--code-bg:#1e1f25;--code-fg:#ececf0
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#121317;--ink:#ececf0;--mid:#cfd1d8;--muted:#a6a9b3;--line:#3b3d45;
+  --surface:#1b1c21;--surface2:#24262c;--link:#93b4ff;--acc:#93b4ff;--acc-bg:#1d2843;
+  --good:#82d69c;--good-bg:#183024;--warn:#efc56a;--warn-bg:#382d17;
+  --bad:#ff958a;--bad-bg:#3a1e1b;--code-bg:#1e1f25;--code-fg:#ececf0
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.62 system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:hidden}
+.wrap{max-width:960px;margin:0 auto;padding:1.4rem 16px 4rem}
+a{color:var(--link);text-underline-offset:.16em}
+h1{font-size:clamp(1.9rem,5vw,2.8rem);line-height:1.14;margin:.3rem 0 .7rem}
+h2{font-size:1.48rem;line-height:1.24;margin:2.8rem 0 .55rem;padding-top:.6rem;border-top:1px solid var(--line)}
+h3{font-size:1.12rem;margin:1.5rem 0 .4rem}
+p,li{max-width:74ch}
+.eyebrow{color:var(--muted);font-size:.88rem;margin:0}
+.lede{font-size:1.15rem;color:var(--mid);max-width:68ch}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.88em;background:var(--code-bg);color:var(--code-fg);padding:.08em .3em;border-radius:4px;overflow-wrap:anywhere}
+pre{background:var(--code-bg);color:var(--code-fg);border:1px solid var(--line);border-radius:8px;padding:.85rem 1rem;overflow-x:auto;line-height:1.48;font-size:.88rem}
+pre code{background:transparent;padding:0;overflow-wrap:normal}
+.pill{display:inline-block;padding:.12rem .55rem;border-radius:999px;font-size:.76rem;font-weight:700;white-space:nowrap;border:1px solid currentColor;vertical-align:middle}
+.pill.decided,.pill.good{background:var(--good-bg);color:var(--good)}
+.pill.dropped,.pill.bad{background:var(--bad-bg);color:var(--bad)}
+.pill.open,.pill.acc{background:var(--acc-bg);color:var(--acc)}
+.tldr,.qa{margin:1.25rem 0 1.6rem;padding:.9rem 1.15rem;border:1px solid var(--line);border-left:5px solid var(--acc);border-radius:9px;background:var(--surface)}
+.tldr.good{border-left-color:var(--good)}
+.tldr h2{margin:0 0 .55rem;padding:0;border:0;font-size:1.25rem}
+.qa p:first-child{margin-top:0}
+.qa p:last-child,.qa ul:last-child{margin-bottom:0}
+figure{margin:1.3rem 0 1.6rem;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:.8rem}
+figure svg{width:100%;height:auto;display:block;max-width:380px;margin:0 auto}
+.dual-svg{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:.8rem}
+.dual-svg svg{max-width:none}
+figcaption{margin-top:.55rem;font-size:.86rem;color:var(--muted);max-width:none}
+svg text{fill:var(--ink);font-family:system-ui,-apple-system,"Segoe UI",sans-serif;font-size:14px}
+svg .m{fill:var(--muted);font-size:13px}
+svg .xs{fill:var(--muted);font-size:12.5px}
+svg .b{font-weight:700}
+svg .mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px}
+svg .ln{stroke:var(--mid);fill:none;stroke-width:1.8}
+svg .box{fill:var(--surface2);stroke:var(--line);stroke-width:1.5}
+svg .mir{fill:var(--acc-bg);stroke:var(--acc);stroke-width:1.7}
+svg .llvm{fill:var(--good-bg);stroke:var(--good);stroke-width:1.7}
+svg .c{fill:var(--warn-bg);stroke:var(--warn);stroke-width:1.7}
+svg .old{fill:var(--bad-bg);stroke:var(--bad);stroke-width:1.7}
+.table-wrap{overflow-x:auto}
+table{width:100%;margin:.8rem 0 1.4rem;border-collapse:collapse;font-size:.91rem;background:var(--surface)}
+th,td{padding:.5rem .65rem;border:1px solid var(--line);text-align:left;vertical-align:top}
+th{background:var(--surface2)}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:.9rem;margin:1.1rem 0 1.6rem}
+.card{border:1px solid var(--line);border-left-width:5px;border-radius:9px;padding:.85rem 1rem;background:var(--surface)}
+.card.decided{border-left-color:var(--good)}
+.card.dropped{border-left-color:var(--bad)}
+.card.open{border-left-color:var(--acc)}
+.card h3{margin:.35rem 0 .35rem;font-size:1.05rem}
+.card p{margin:.3rem 0 0;font-size:.95rem}
+details{margin:.85rem 0;padding:.6rem 1rem;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
+summary{cursor:pointer;font-weight:700}
+details[open]>summary{margin-bottom:.55rem}
+dfn{font-style:normal;font-weight:700}
+.notes{margin-top:2.5rem;border-top:1px solid var(--line);padding-top:.6rem;font-size:.88rem;color:var(--muted)}
+.notes ol{padding-left:1.4rem}
+sup>a[href^="#n"]{text-decoration:none;font-size:.75em;padding:0 .1em}
+footer{margin-top:3rem;padding-top:1rem;border-top:1px solid var(--line);font-size:.9rem;color:var(--mid)}
+</style>
 <link rel="stylesheet" href="hey-docs-navigation.css">
 </head>
 <body>
 <nav class="hey-docs-nav" aria-label="Hey documentation"><a href="hey-docs-index.html">← Hey docs index</a><span aria-hidden="true">·</span><a href="hey-guide-start-here-first-steps-1.html">Start here: First steps (Guide 1)</a></nav>
-  <header>
-    <p class="muted"><a href="index.html">Articles</a> &middot; Bootstrap 1 of 2</p>
-    <h1>Building Hey's Compiler from C</h1>
-    <p class="lede">
-      Hey's compiler is written in Hey, so a fresh machine needs a Hey compiler before it can build one. That first
-      compiler comes from C printed from the compiler's own intermediate representation. This page shows how
-      that works, how the result is checked, and what it does and doesn't cost.
-    </p>
-  </header>
+<div class="wrap">
+<header>
+  <p class="eyebrow"><a href="index.html">← Articles</a> · Compiler self-hosting &amp; C11 seed</p>
+  <h1>How does a bare machine build its first Hey compiler from one C11 command?</h1>
+  <p><strong>Pure-C11 <code>bootstrap.c</code> + <code>HeyMirC</code> seed in <code>0.99.613a</code>:</strong> <span class="pill good">works today</span></p>
+  <p class="lede">You clone the Hey repository onto a fresh Mac or Linux machine. You don't have Hey installed yet, and you don't want to install Ruby, Python, GNU Make, or even command-line <code>xz</code> or <code>tar</code>. Because Hey's compiler is written in Hey, where does that very first compiler come from?</p>
+</header>
 
-  <main>
-<aside class="qa" aria-label="Bootstrap scope">
-<p><strong>Scope in 0.99.610a.</strong> Release <code>0.99.610a</code> ships the zero-bridge <code>stdlib/HeyMirC.hey</code> C emitter<sup><a href="#n4">4</a></sup> alongside <code>HeyMirLlvm.hey</code> over the unified eight-stage native compiler pipeline (<code>tools/hey_selfc_pipeline.hey</code>, <a href="hey-compiler-from-source-to-native-1.html#short">Compiler 1</a>), bootstrapping directly from the committed <code>c-portable</code> C seed with zero stage-0 compiler, zero legacy AST node bundles, and zero C interpreter participation—while trimming the C runtime down to a cached Link-Time Optimization (<code>ThinLTO</code>) Operating System Platform Abstraction Layer (<code>PAL</code>)<sup><a href="#n5">5</a></sup>.</p>
-<p>The seed-size and refresh timings below record the initial three-unit C-seed bring-up<sup><a href="#n1">1</a>, <a href="#n2">2</a></sup> before the zero-bridge <code>HeyMirC.hey</code> backend landed<sup><a href="#n4">4</a></sup>.</p>
-</aside>
+<main>
+<pre data-example="fragment" data-needs="Full Hey source checkout with a C11 compiler and LLVM tools installed."><code>$ cc -O2 -std=c11 bootstrap.c -o bootstrap &amp;&amp; ./bootstrap</code></pre>
+<div class="qa">
+  <p><strong>What you'll see:</strong> That single command compiles the 1,014-line Pure-C11 <code>bootstrap.c</code> driver, verifies Secure Hash Algorithm 256-bit (<code>SHA-256</code>) digests and unpacks the <code>4.7 MiB</code> committed C seed in memory (via <code>runtime/hey_xz_boot.h</code>), builds the seed compiler in parallel, compiles the real Low-Level Virtual Machine (<code>LLVM</code>) compiler through Stage 2 and Stage 3, and proves a byte-identical <code>stage2 == stage3</code> fixed point.</p>
+</div>
 
-    <section class="tldr">
-      <h2 id="short-version" data-doc-purpose="See the plan and its status in a few lines.">Short version</h2>
-      <ul>
-        <li><strong>Decided: a C back end is the permanent bootstrap.</strong> It prints C from the same records the
-          LLVM back end reads, and decides nothing itself.</li>
-        <li><strong>Built: a <code>c-portable</code> ABI family in MIR,</strong> so one seed builds on Mac, Linux arm64 and Linux x86-64.</li>
-        <li><strong>Decided: a compressed seed (the compiler printed as C) is committed,</strong> estimated at 2&ndash;6&nbsp;MB and written only by
-          an automatic update job.</li>
-        <li><strong>Your programs don't change.</strong> LLVM still builds every user program and the final compiler.</li>
-        <li><strong>Active in 0.99.610a:</strong> The committed zero-bridge <code>HeyMirC.hey</code> C seed is the sole bootstrap: no stage-0
-          compiler and no C interpreter exist in the tree<sup><a href="#n4">4</a>, <a href="#n5">5</a></sup>. In the initial three-unit seed bring-up (pipeline, resolver and driver), generations B and C
-          reached byte-identical fixed point<sup><a href="#n1">1</a></sup> at 6.4&nbsp;MB of compressed archives (about
-          209&nbsp;MB of C). Release 605a bootstrapped through the retired stage-0 C compiler, now deleted from the tree.</li>
-      </ul>
-    </section>
+<section class="tldr good">
+  <h2 id="short-version" data-doc-purpose="See how 0.99.613a bootstraps from C11 with zero Stage-0 compiler or shell dependencies.">At a glance: what runs in 0.99.613a</h2>
+  <ul>
+    <li><strong>One Pure-C11 entrypoint (<span class="pill good">works today</span>):</strong> <code>bootstrap.c</code> (<code>1,014</code> lines) uses zero Ruby, Python, Make, shell, <code>xz</code>, or <code>tar</code> subprocesses.</li>
+    <li><strong>One verified MIR, two mechanical printers (<span class="pill good">works today</span>):</strong> <code>stdlib/HeyMirC.hey</code> (<code>1,769</code> lines) and <code>stdlib/HeyMirLlvm.hey</code> (<code>2,146</code> lines) read the exact same <code>HeyMirVerify.hey</code>-checked Mid-Level Intermediate Representation (<code>MIR</code>) records (<a href="hey-compiler-from-source-to-native-1.html#short">Compiler 1</a>).</li>
+    <li><strong>A <code>4.7 MiB</code> two-unit committed seed (<span class="pill good">works today</span>):</strong> <code>seed/hey_selfc_pipeline.c.tar.xz</code> (<code>3.6 MiB</code> -&gt; <code>41.5 MB</code> C) and <code>seed/hey_resolve.c.tar.xz</code> (<code>1.1 MiB</code> -&gt; <code>12.6 MB</code> C), compressed by pure-Hey <code>stdlib:Xz</code> under the <code>c-portable</code> Application Binary Interface (<code>ABI</code>) profile.</li>
+    <li><strong>Zero Stage-0 compiler, zero C interpreter:</strong> Both the old hand-written Stage-0 C compiler and the C syntax-tree interpreter are permanently deleted from the tree<sup><a href="#n4">4</a>, <a href="#n5">5</a></sup>.</li>
+    <li><strong>Your programs always compile through LLVM:</strong> Only the throwaway seed compiler uses <code>HeyMirC.hey</code>; the final compiler and every user program compile through <code>HeyMirLlvm.hey</code>.</li>
+  </ul>
+</section>
 
-    <h2 id="today-the-first-compiler-comes-from-a-second-compiler" data-doc-purpose="Understand how a source build got its first compiler in release 605a.">Up to release 605a, the first compiler came from a second compiler</h2>
-    <p>
-      A source build first ran a separate stage-0 compiler
-      written in C. It ignored the <strong>ownership decisions</strong> the real compiler
-      makes: when a String is copied, when a value is freed, when a map may be updated in place. So a bug could live in
-      one compiler and not the other. The fix: print the first compiler from the real
-      compiler's output. That's what 0.99.610a does through <code>stdlib/HeyMirC.hey</code>.
-    </p>
-    <p>
-      <strong>What a seed refresh cost in initial bring-up (measured).</strong> On the Mac build host (Apple silicon, one build slot), one
-      seed generation took 33 to 42 minutes in the initial bring-up runs, and one run under load from other jobs took
-      50 minutes. About 80% of that was the pipeline unit, whose C-encoding step alone took 12 to 15 minutes. Building a
-      compiler from a seed takes about 1.5 to 2 minutes. A full refresh to an accepted seed (A, then B, then C, with a
-      compiler built between each) took about 1 hour 50 minutes of build-slot time, plus about 40 minutes when a new runtime
-      function needed an extra generation first. The largest single step peaked at 1.5 to 2.2&nbsp;GB, and a whole run at
-      3.3 to 3.9&nbsp;GB. (Subsequent pass linearizations and dynamic receiver copy-on-write fusion in release 607a cut self-compile allocation overhead sharply<sup><a href="#n3">3</a></sup>.)
-    </p>
+<h2 id="today-the-first-compiler-comes-from-a-second-compiler" data-doc-purpose="See why maintaining a separate Stage-0 C compiler caused ownership drift and why printing MIR fixed it.">Why we deleted the hand-written Stage-0 C compiler</h2>
+<p>In early releases (up through release 605a), a source build started by compiling a separate hand-written Stage-0 compiler in C. That second compiler skipped the real compiler's <strong>Perceus ownership decisions</strong> — when a <code>String</code> can be borrowed at zero cost, when a value is dropped at its last use, and when a unique <code>Map</code> updates in place. A bug could hide in Stage-0 and never show up in Stage-1, or vice versa, and every language change had to be coded twice.</p>
+<p>Deleting Stage-0 fixed the root problem: instead of maintaining a second compiler in C, we added a 1,769-line C printer (<code>stdlib/HeyMirC.hey</code>) at the very bottom of the real compiler. Every ownership, range, and carrier decision happens once in Hey, passes <code>HeyMirVerify.hey</code>, and prints out as portable C11 — so the seed and the product compiler can't drift apart.</p>
 
-    <h2 id="one-set-of-records-two-printers" data-doc-purpose="See how one set of MIR records feeds both the LLVM and the C printer.">One set of records, two printers</h2>
-    <p>
-      <dfn>MIR</dfn> is the compiler's middle layer, where physical carriers and ownership are decided. After <code>HeyMirPhysical.hey</code>, <code>HeyMirOwnership.hey</code>, and <code>HeyMirVerify.hey</code>, every decision is an explicit verified operation, such as "copy this String" or "release that one".
-      Anything unverified is refused, so a printer never guesses. <code>stdlib/HeyMirLlvm.hey</code> prints
-      verified MIR as LLVM IR (the input of LLVM, the toolkit that makes machine code). (In release 605a <code>stdlib/HeyLlvm.hey</code> was the older 24,000-line emitter.) A zero-bridge C printer walks the exact same verified MIR records.
-    </p>
+<h2 id="one-set-of-records-two-printers" data-doc-purpose="See how one set of verified MIR records feeds both HeyMirLlvm.hey and HeyMirC.hey.">How can two backends never disagree on memory lifetimes?</h2>
+<p>In Hey's eight-stage pipeline, <dfn>Physical MIR</dfn> and <dfn>Ownership MIR</dfn> make every Static Single Assignment (<code>SSA</code>) representation and reference-count choice explicit before code generation starts. Mandatory <code>HeyMirVerify.hey</code> (<code>5,863</code> lines of code, <code>LOC</code>) refuses any module with an escaping borrow, leaked credit, or mismatched block parameter — so neither the <code>LLVM</code> Intermediate Representation (<code>LLVM IR</code>) printer nor the C11 printer ever has to guess, and both the old Stage-0 compiler and the old C Read-Eval-Print Loop (<code>REPL</code>) stay retired:</p>
 
-    <figure>
-      <svg viewBox="0 0 900 330" role="img" aria-labelledby="f1t f1d">
-        <title id="f1t">One set of physical MIR records feeds two printers</title>
-        <desc id="f1d">Hey source goes through the compiler to physical MIR. A shared record walker reads it. One printer writes LLVM IR, which builds user programs and the final compiler. The other writes C, which builds only the bootstrap compiler. The old stage-0 compiler, which bypasses MIR, is crossed out.</desc>
-        <rect x="20" y="40" width="150" height="70" rx="10" class="box"/>
-        <text x="95" y="72" font-size="16" font-weight="700" text-anchor="middle">Hey source</text>
-        <text x="95" y="94" font-size="13" text-anchor="middle" class="m">the compiler, or any program</text>
-        <line x1="170" y1="75" x2="215" y2="75" class="ln"/>
-        <polygon points="215,69 227,75 215,81" fill="CanvasText" fill-opacity="0.55"/>
-        <rect x="230" y="30" width="200" height="90" rx="10" class="mir"/>
-        <text x="330" y="62" font-size="16" font-weight="700" text-anchor="middle">physical MIR</text>
-        <text x="330" y="84" font-size="13" text-anchor="middle">every ownership decision</text>
-        <text x="330" y="102" font-size="13" text-anchor="middle">already made and checked</text>
-        <line x1="430" y1="75" x2="475" y2="75" class="ln"/>
-        <polygon points="475,69 487,75 475,81" fill="CanvasText" fill-opacity="0.55"/>
-        <rect x="490" y="45" width="130" height="60" rx="10" class="box"/>
-        <text x="555" y="72" font-size="14" font-weight="700" text-anchor="middle">shared walker</text>
-        <text x="555" y="92" font-size="12" text-anchor="middle" class="m">no decisions</text>
-        <path d="M620 65 C 650 65, 650 30, 680 30" class="ln"/>
-        <path d="M620 85 C 650 85, 650 150, 680 150" class="ln"/>
-        <rect x="680" y="5" width="205" height="62" rx="10" class="llvm"/>
-        <text x="782" y="30" font-size="15" font-weight="700" text-anchor="middle">LLVM printer</text>
-        <text x="782" y="52" font-size="12" text-anchor="middle">user programs, final compiler</text>
-        <rect x="680" y="120" width="205" height="62" rx="10" class="c"/>
-        <text x="782" y="145" font-size="15" font-weight="700" text-anchor="middle">C printer (new)</text>
-        <text x="782" y="167" font-size="12" text-anchor="middle">the bootstrap seed only</text>
+<figure>
+  <svg viewBox="0 0 320 404" role="img" aria-labelledby="f1t f1d">
+    <title id="f1t">One verified MIR graph feeds both HeyMirLlvm and HeyMirC</title>
+    <desc id="f1d">Vertical flow (works today in 0.99.613a): 1 Hey source lowers through Stages 1-7 to Physical + Ownership MIR; 2 Mandatory HeyMirVerify checks 8 SSA/borrow/Perceus invariants; 3 Forks cleanly into HeyMirLlvm (user programs + Stage 2/3 compiler) and HeyMirC c-portable (4.7 MiB seed/*.c.tar.xz). Bottom box shows the retired Stage-0 C compiler crossed out.</desc>
+    <defs><marker id="ab1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" style="fill:var(--mid)"/></marker></defs>
 
-        <rect x="20" y="220" width="410" height="80" rx="10" class="old"/>
-        <text x="225" y="252" font-size="15" font-weight="700" text-anchor="middle">retired: stage-0 C compiler</text>
-        <text x="225" y="275" font-size="13" text-anchor="middle">a second compiler that skips MIR's ownership decisions</text>
-        <line x1="30" y1="292" x2="420" y2="228" stroke="var(--bad)" stroke-width="3"/>
-        <text x="460" y="255" font-size="14">deleted once the seed builds the compiler</text>
-        <text x="460" y="277" font-size="13" class="m">along with the old seed bundle and stdlib/HeyC.hey</text>
-      </svg>
-      <figcaption>Lean 4, Koka, Nim and Roc split the work the same way: an intermediate representation decides reference counting, and the code generator only prints it.</figcaption>
-    </figure>
+    <rect x="8" y="8" width="304" height="62" rx="9" class="box"/>
+    <text x="20" y="31" class="b">1. Hey Source -&gt; Stages 1–7 MIR</text>
+    <text x="20" y="53" class="m">Carriers, borrows &amp; Perceus decided</text>
 
-    <h3>Each MIR decision becomes a plain call or assignment in C</h3>
-    <div class="table-wrap">
-    <table>
-      <thead><tr><th>What MIR decided</th><th>The C the printer writes</th></tr></thead>
-      <tbody>
-        <tr><td>This String is at its last use: free it</td><td><code>hey_llvm_string_release(&amp;s3);</code></td></tr>
-        <tr><td>This String needs its own copy</td><td><code>HeyStr b11 = hey_str_to_owned(&amp;b0);</code></td></tr>
-        <tr><td>No later code uses this map: pass it on uncopied (in-place update)</td><td><code>void *b12 = b8;</code> and no call</td></tr>
-        <tr><td>A fallible call returned nothing: clean up and fail</td><td><code>if (!b6) { hey_llvm_release_value_ptr(b2); return NULL; }</code></td></tr>
-      </tbody>
-    </table>
-    </div>
-    <p>Runtime functions keep their <code>hey_llvm_</code> names; the C seed calls the same runtime.</p>
+    <path d="M160,70V90" class="ln" marker-end="url(#ab1)"/>
 
-    <h2 id="the-seed-builds-the-compiler-and-the-compiler-must-rebuild-itself-byte-for-byte" data-doc-purpose="Follow the seed build and the fixed-point check.">The seed builds the compiler, and the compiler must rebuild itself byte for byte</h2>
-    <p>
-      The <dfn>seed</dfn> is that printed C for the whole compiler. Turning it into a working
-      compiler needs only a C compiler, so Linux never waits on a Mac.
-    </p>
-    <figure>
-      <svg viewBox="0 0 900 250" role="img" aria-labelledby="f2t f2d">
-        <title id="f2t">Seed to compiler, then a fixed-point check</title>
-        <desc id="f2d">Step S0: a C compiler builds the seed into compiler P0. Step S1: P0 compiles the current compiler source through LLVM into P1, the normal build. Step S2: P1 compiles the same source into P2. P1 and P2 must produce byte-identical physical MIR and seed C.</desc>
-        <rect x="15" y="150" width="190" height="80" rx="10" class="c"/>
-        <text x="110" y="178" font-size="15" font-weight="700" text-anchor="middle">S0: cc -O2</text>
-        <text x="110" y="200" font-size="13" text-anchor="middle">seed + runtime</text>
-        <text x="110" y="218" font-size="13" text-anchor="middle">gives P0</text>
-        <line x1="205" y1="170" x2="245" y2="130" class="ln"/>
-        <rect x="245" y="80" width="200" height="80" rx="10" class="llvm"/>
-        <text x="345" y="108" font-size="15" font-weight="700" text-anchor="middle">S1: P0 builds P1</text>
-        <text x="345" y="130" font-size="13" text-anchor="middle">through LLVM</text>
-        <text x="345" y="148" font-size="13" text-anchor="middle">the normal compiler</text>
-        <line x1="445" y1="100" x2="485" y2="60" class="ln"/>
-        <rect x="485" y="10" width="200" height="80" rx="10" class="llvm"/>
-        <text x="585" y="38" font-size="15" font-weight="700" text-anchor="middle">S2: P1 builds P2</text>
-        <text x="585" y="60" font-size="13" text-anchor="middle">same source again</text>
-        <rect x="715" y="10" width="170" height="150" rx="10" class="mir"/>
-        <text x="800" y="40" font-size="15" font-weight="700" text-anchor="middle">check</text>
-        <text x="800" y="66" font-size="13" text-anchor="middle">P1 and P2 print</text>
-        <text x="800" y="86" font-size="13" text-anchor="middle">byte-identical</text>
-        <text x="800" y="106" font-size="13" text-anchor="middle">physical MIR</text>
-        <text x="800" y="126" font-size="13" text-anchor="middle">and seed C</text>
-        <line x1="685" y1="50" x2="715" y2="50" class="ln"/>
-        <path d="M445 130 C 600 130, 650 140, 715 140" class="ln"/>
-        <text x="245" y="215" font-size="13" class="m">P0 may run slower than P1. It runs once, only to build P1.</text>
-      </svg>
-      <figcaption>Rebuild until the output stops changing, as Lean 4 and Zig do.</figcaption>
-    </figure>
+    <rect x="8" y="92" width="304" height="66" rx="9" class="mir"/>
+    <text x="20" y="115" class="b">2. HeyMirVerify.hey Gate</text>
+    <text x="20" y="137" class="m">works today · 8 invariants, 0 guessing</text>
 
-    <h2 id="is-the-runtime-c-yes" data-doc-purpose="Understand what moved from the retired C monolith into pure-Hey stdlib modules and what stays in the Thin OS PAL.">Is the runtime still a big C monolith? No — stdlib is pure Hey over a thin OS layer</h2>
-    <p>
-      Suppose you build a tiny Hey CLI that parses JSON and packs a <code>.tar.zst</code> archive. Earlier releases linked a sprawling C monolith—tens of thousands of lines across duplicate stdlib wrappers, <code>hey_compress.c</code>, <code>hey_package_project.inc</code>, and a 12,000-line C syntax-tree interpreter (<code>hey_repl.c</code> / <code>hey_interp.c</code>) that pinned hundreds of boxed <code>HeyValue</code> functions.
-    </p>
-    <p>
-      <strong>What would you predict happens when you delete those C codecs and stdlib wrappers and compile them as pure Hey instead?</strong> Your binary gets smaller <em>and</em> your hot loops get faster, because LLVM doesn't have to stop optimizing at an opaque C object boundary (<a href="hey-compiler-from-source-to-native-1.html#ssa-explained">Compiler 1</a>).
-    </p>
-    <figure>
-      <div class="dual-svg">
-        <svg viewBox="0 0 320 400" role="img" aria-labelledby="fpal-old-t fpal-old-d">
-          <title id="fpal-old-t">Retired C monolith and C interpreter before 0.99.610a</title>
-          <desc id="fpal-old-d">Shows the retired architecture: C interpreter hey_repl.c and hey_interp.c (~12,100 lines), C codecs hey_compress.c (~5,950 lines), C package solver hey_package_project.inc, and duplicate C stdlib facades pinned 32-byte HeyValue shims behind an opaque runtime.o boundary.</desc>
-          <rect x="4" y="4" width="312" height="392" rx="12" class="old"/>
-          <text x="16" y="28" font-size="14" font-weight="700">Retired: Monolithic C Runtime</text>
-          <text x="16" y="48" font-size="14" class="m">Deleted in 0.99.610a</text>
+    <path d="M96,158L82,186" class="ln" marker-end="url(#ab1)"/>
+    <path d="M224,158L238,186" class="ln" marker-end="url(#ab1)"/>
 
-          <rect x="14" y="64" width="292" height="72" rx="8" class="box"/>
-          <text x="24" y="88" font-size="14" font-weight="700">C AST Interpreter &amp; REPL</text>
-          <text x="24" y="110" font-size="14" class="m">hey_repl.c + 371 HeyValue shims</text>
+    <rect x="8" y="188" width="146" height="112" rx="9" class="llvm"/>
+    <text x="18" y="211" class="b">HeyMirLlvm</text>
+    <text x="18" y="233" class="xs">2,146 LOC · LLVM IR</text>
+    <text x="18" y="255" class="xs">Builds user apps &amp;</text>
+    <text x="18" y="274" class="xs">Stage 2/3 compiler</text>
+    <text x="18" y="292" class="xs b">works today</text>
 
-          <rect x="14" y="148" width="292" height="72" rx="8" class="box"/>
-          <text x="24" y="172" font-size="14" font-weight="700">C Codecs &amp; Package Glue</text>
-          <text x="24" y="194" font-size="14" class="m">hey_compress.c + package .inc</text>
+    <rect x="166" y="188" width="146" height="112" rx="9" class="c"/>
+    <text x="176" y="211" class="b">HeyMirC</text>
+    <text x="176" y="233" class="xs">1,769 LOC · C11</text>
+    <text x="176" y="255" class="xs">Prints c-portable</text>
+    <text x="176" y="274" class="xs">4.7 MiB seed/ only</text>
+    <text x="176" y="292" class="xs b">works today</text>
 
-          <rect x="14" y="232" width="292" height="72" rx="8" class="box"/>
-          <text x="24" y="256" font-size="14" font-weight="700">Duplicate C Stdlib Facades</text>
-          <text x="24" y="278" font-size="14" class="m">Json, Http, Web, Text, Path, Jobs</text>
+    <rect x="8" y="316" width="304" height="78" rx="9" class="old"/>
+    <text x="160" y="341" text-anchor="middle" class="b">Retired: Hand-Written Stage-0 C</text>
+    <text x="160" y="363" text-anchor="middle" class="xs">Skipped Perceus MIR · permanently</text>
+    <text x="160" y="381" text-anchor="middle" class="xs">deleted along with HeyC.hey &amp; C REPL</text>
+    <line x1="18" y1="386" x2="302" y2="324" stroke="var(--bad)" stroke-width="2.4"/>
+  </svg>
+  <figcaption>Lean 4, Koka, Nim, and Roc split the job the same way: an intermediate representation decides reference counting once, and code generators print what they're handed.</figcaption>
+</figure>
 
-          <rect x="14" y="318" width="292" height="62" rx="8" class="old"/>
-          <text x="160" y="344" font-size="14" font-weight="700" text-anchor="middle">Opaque runtime.o Boundary</text>
-          <text x="160" y="366" font-size="14" text-anchor="middle">Blocks LLVM loop inlining</text>
-        </svg>
+<h3>Each verified MIR operation turns into one mechanical C line</h3>
+<div class="table-wrap">
+<table>
+  <thead><tr><th>What Stage 7 MIR Decided</th><th>What <code>HeyMirC.hey</code> Prints</th></tr></thead>
+  <tbody>
+    <tr><td>Last use of an owned <code>String</code>: release it</td><td><code>hey_llvm_string_release(&amp;s3);</code></td></tr>
+    <tr><td>Escaping borrowed view: promote to owned</td><td><code>HeyStr b11 = hey_str_to_owned(&amp;b0);</code></td></tr>
+    <tr><td>Dead unique <code>Map</code>: pass through uncopied for in-place update</td><td><code>void *b12 = b8;</code> (zero clone call!)</td></tr>
+    <tr><td>Fallible call failed: release live locals and unwind</td><td><code>if (!b6) { hey_llvm_release_value_ptr(b2); return NULL; }</code></td></tr>
+  </tbody>
+</table>
+</div>
 
-        <svg viewBox="0 0 320 400" role="img" aria-labelledby="fpal-new-t fpal-new-d">
-          <title id="fpal-new-t">0.99.610a pure-Hey standard library over cached ThinLTO OS PAL</title>
-          <desc id="fpal-new-d">Shows the 0.99.610a boundary (works today): pure-Hey stdlib/*.hey and compiled hirb REPL lower through Static Single Assignment MIR-SSA to LLVM SSA, linking against a thin C Operating System Platform Abstraction Layer (PAL) cached as ThinLTO bitcode (pal.bc).</desc>
-          <rect x="4" y="4" width="312" height="392" rx="12" class="llvm"/>
-          <text x="16" y="28" font-size="14" font-weight="700">0.99.610a: Pure Hey + Thin PAL</text>
-          <text x="16" y="48" font-size="14" class="m">Works today · -flto=thin</text>
+<h2 id="the-seed-builds-the-compiler-and-the-compiler-must-rebuild-itself-byte-for-byte" data-doc-purpose="Follow bootstrap.c from the 4.7 MiB C seed through Stage 1, Stage 2, and the Stage 3 fixed-point check.">What happens step by step when you run <code>./bootstrap</code>?</h2>
+<p>When you run <code>./bootstrap</code> on a clean checkout, you don't touch a single shell script. Follow the exact chain executed by <code>bootstrap.c</code>, the C Command-Line Interface (<code>CLI</code>) driver, and <code>tools/hey_bootstrap.hey</code>:</p>
 
-          <rect x="14" y="64" width="292" height="96" rx="8" class="mir"/>
-          <text x="24" y="88" font-size="14" font-weight="700">Pure-Hey stdlib/*.hey + hirb</text>
-          <text x="24" y="110" font-size="14">Compress, Json, Web, Http, Jobs,</text>
-          <text x="24" y="130" font-size="14">Packages, Text, Bytes, Map, Bits</text>
-          <text x="24" y="150" font-size="14" class="m">Compiles via MIR-SSA -&gt; LLVM SSA</text>
+<figure>
+  <svg viewBox="0 0 320 434" role="img" aria-labelledby="f2t f2d">
+    <title id="f2t">Pure-C11 bootstrap.c seed unpack, Stage 1-3 self-compile, and fixed-point check</title>
+    <desc id="f2d">Four vertical steps in 0.99.613a (works today): 1 bootstrap.c compiles 16-unit hey_runtime_bundle.c and C CLI driver hey-compile, then unpacks 4.7 MiB seed/*.c.tar.xz in memory via hey_xz_boot.h; 2 Parallel cc -std=c11 -O2 builds hey-selfc-pipeline-seed + hey-resolve-seed; 3 Seed compiles tools/hey_bootstrap.hey and builds Stage 1 -&gt; Stage 2 via LLVM; 4 Stage 2 rebuilds Stage 3 and verifies byte-identical stage2 == stage3.</desc>
+    <defs><marker id="ab2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" style="fill:var(--mid)"/></marker></defs>
 
-          <line x1="160" y1="160" x2="160" y2="188" class="ln"/>
+    <rect x="8" y="8" width="304" height="90" rx="9" class="c"/>
+    <text x="20" y="30" class="b">1. Pure-C11 bootstrap.c (1,014 LOC)</text>
+    <text x="20" y="52" class="m">Checks SHA256SUMS + manifest.json</text>
+    <text x="20" y="73" class="mono">hey_xz_boot.h unpacks 4.7 MiB seed</text>
+    <text x="20" y="90" class="xs">0 Make / Ruby / Python / xz / tar deps</text>
 
-          <rect x="14" y="188" width="292" height="116" rx="8" class="box"/>
-          <text x="24" y="212" font-size="14" font-weight="700">Thin C OS PAL (Cached pal.bc)</text>
-          <text x="24" y="234" font-size="14">Syscalls · mmap · kqueue/epoll</text>
-          <text x="24" y="254" font-size="14">M:N actor fibers · OpenSSL 3</text>
-          <text x="24" y="274" font-size="14">27-class slab · HeyStr SDS · FFI</text>
-          <text x="24" y="294" font-size="14" class="m">ThinLTO bitcode; zero codecs</text>
+    <path d="M160,98V118" class="ln" marker-end="url(#ab2)"/>
 
-          <rect x="14" y="318" width="292" height="62" rx="8" class="llvm"/>
-          <text x="160" y="344" font-size="14" font-weight="700" text-anchor="middle">Inlined Across OS Boundary</text>
-          <text x="160" y="366" font-size="14" text-anchor="middle">0 HeyValue C-stdlib shims</text>
-        </svg>
-      </div>
-      <figcaption>In <code>0.99.610a</code> (works today), codecs, protocols, data structures, and the session REPL compile from pure Hey; C owns only the Operating System Platform Abstraction Layer (<code>PAL</code>).</figcaption>
-    </figure>
-    <div class="qa">
-      <p>
-        In <code>0.99.610a</code>, library logic lives in <strong>pure <code>stdlib/*.hey</code></strong>—compiled through Static Single Assignment (<code>MIR-SSA -&gt; LLVM SSA</code>) right alongside your code—while C is trimmed to a <strong>Thin Operating System Platform Abstraction Layer (<code>PAL</code>)</strong> linked as cached Link-Time Optimization (<code>ThinLTO</code>, <code>-flto=thin</code>) bitcode<sup><a href="#n5">5</a></sup>:
-      </p>
-      <ul>
-        <li><strong>Compiled as pure Hey (<code>stdlib/*.hey</code>, works today):</strong> <code>Deflate</code>, <code>Zlib</code>, <code>Gzip</code>, <code>Xz</code>, <code>Zstd</code>, <code>Tar</code>, <code>Compress</code>, <code>Archive</code>, <code>Packages</code>, <code>Path</code>, <code>Files</code>, <code>Text</code>, <code>Json</code>, <code>Codec</code>, <code>Web</code>, <code>Http</code>, <code>Jobs</code>, <code>Bits</code>, <code>Binary</code>, <code>Map</code>, <code>Bytes</code>, <code>Collections</code>, and the compiled session REPL host (<code>tools/hey_repl.hey</code>).</li>
-        <li><strong>Kept in the Thin C OS <code>PAL</code> (works today):</strong> OS file, process, and signal syscalls plus <code>mmap</code>/<code>pread</code> views; TCP/UDP sockets and the <code>kqueue</code>/<code>epoll</code>/<code>poll</code> readiness reactor; on-demand OpenSSL 3 TLS &amp; crypto loading; the M:N work-stealing actor scheduler, stackful fibers, and lock-free mailboxes; the 27-class small-block slab allocator plus 16-byte <code>HeyStr</code> Simple Dynamic String (<code>SDS</code>) and scope-arena substrates; and <code>Native</code> Foreign Function Interface (<code>FFI</code>, <code>dlopen</code>) loading.</li>
-      </ul>
-    </div>
+    <rect x="8" y="120" width="304" height="84" rx="9" class="c"/>
+    <text x="20" y="142" class="b">2. Parallel C11 Seed Build (~1.5m)</text>
+    <text x="20" y="164" class="mono">hey_selfc_pipeline.c (41.5 MB)</text>
+    <text x="20" y="184" class="mono">hey_resolve.c (12.6 MB) + runtime.o</text>
 
-    <h2 id="the-portable-string-keeps-its-16-bytes-it-costs-one-mir-abi-family-and-some-bootstrap-speed" data-doc-purpose="Weigh what the 16-byte String costs the C seed.">The portable String keeps its 16 bytes; it costs one MIR ABI family and some bootstrap speed</h2>
-    <figure>
-      <svg viewBox="0 0 900 200" role="img" aria-labelledby="f3t f3d">
-        <title id="f3t">The 16-byte HeyStr value</title>
-        <desc id="f3d">Four bytes of length, then twelve bytes. A short String keeps up to twelve bytes inline. A long String keeps a four-byte prefix and an eight-byte tagged pointer to its SDS block.</desc>
-        <text x="20" y="28" font-size="15" font-weight="700">HeyStr: exactly 16 bytes</text>
-        <rect x="20" y="45" width="215" height="50" rx="6" class="mir"/>
-        <text x="127" y="76" font-size="14" text-anchor="middle">length (4 bytes)</text>
-        <rect x="235" y="45" width="645" height="50" rx="6" class="box"/>
-        <text x="557" y="76" font-size="14" text-anchor="middle">short: up to 12 bytes of text, inline</text>
-        <rect x="20" y="115" width="215" height="50" rx="6" class="mir"/>
-        <text x="127" y="146" font-size="14" text-anchor="middle">length (4 bytes)</text>
-        <rect x="235" y="115" width="215" height="50" rx="6" class="c"/>
-        <text x="342" y="146" font-size="14" text-anchor="middle">prefix (4 bytes)</text>
-        <rect x="450" y="115" width="430" height="50" rx="6" class="llvm"/>
-        <text x="665" y="146" font-size="14" text-anchor="middle">pointer (8 bytes)</text>
-        <text x="20" y="190" font-size="13" class="m">The German-string layout over SDS blocks. The portable form doesn't touch it.</text>
-      </svg>
-      <figcaption>The String value in <code>runtime/hey_str.h</code>. German string: short text inline, long text as a prefix plus a pointer to an SDS block (heap bytes behind a length header).</figcaption>
-    </figure>
-    <p>
-      An <dfn>ABI</dfn> is the rule for how a value crosses a function call: in registers, or through memory. Today MIR
-      spells, per target, how a String's 16 bytes travel in LLVM. The seed gets a fourth, <code>c-portable</code> form:
-      pass the struct, and let the C compiler apply the platform's rule.
-    </p>
-    <div class="table-wrap">
-    <table>
-      <thead><tr><th>Target</th><th>Today, in MIR for LLVM</th><th>C passes the struct; clang applies</th></tr></thead>
-      <tbody>
-        <tr><td>Mac and Linux arm64</td><td>two 8-byte integers (<code>[2 x i64]</code>)</td><td>two registers (AAPCS64)</td></tr>
-        <tr><td>Linux x86-64</td><td>two <code>i64</code> values</td><td>two registers (System V AMD64 ABI)</td></tr>
-        <tr><td>Windows x86-64</td><td>a pointer</td><td>by reference (Microsoft x64)</td></tr>
-      </tbody>
-    </table>
-    </div>
-    <p>
-      The call should look the same at the machine level; that's the standard C ABI rule (sources below). Only the seed uses it.
-      <strong>No platform gets slower Strings.</strong> The costs:
-    </p>
-    <ul>
-      <li><strong>One more ABI family in MIR</strong> to keep and verify.</li>
-      <li><strong>The compiler built from the seed (P0) may run somewhat slower</strong> than an LLVM-built one, because C has no
-        guaranteed tail calls and stricter aliasing and overflow rules. That slows only the bootstrap step.</li>
-    </ul>
+    <path d="M160,204V224" class="ln" marker-end="url(#ab2)"/>
 
-    <h2 id="the-decisions" data-doc-purpose="Find the rulings behind the plan.">The decisions</h2>
-    <div class="cards">
-      <div class="card decided">
-        <span class="pill decided">Decided</span>
-        <h3>The C back end is the permanent bootstrap</h3>
-        <p>Replaces the stage-0 path, the old seed bundle and <code>stdlib/HeyC.hey</code>.</p>
-      </div>
-      <div class="card decided">
-        <span class="pill decided">Decided</span>
-        <h3>A compressed seed is committed</h3>
-        <p>Estimated at 2&ndash;6&nbsp;MB with <code>xz</code>; the seed on the development line is 6.1&nbsp;MB: one <code>seed/&lt;unit&gt;.c.tar.xz</code> per compiler unit (three units) plus <code>manifest.json</code>.</p>
-      </div>
-      <div class="card dropped">
-        <span class="pill dropped">Dropped</span>
-        <h3>Bootstrapping from the previous release</h3>
-        <p>Go's way. Why not: a feature would wait a whole release before the compiler could use it; the seed waits only for its next refresh.</p>
-      </div>
-      <div class="card dropped">
-        <span class="pill dropped">Dropped</span>
-        <h3>An interim saved-build seed</h3>
-        <p>Why not: a fresh clone can't fetch it, each platform needs its own binary, and nothing in the repository says what source it came from.</p>
-      </div>
-      <div class="card open">
-        <span class="pill open">Recommended</span>
-        <h3>Add the <code>c-portable</code> ABI family to MIR first</h3>
-        <p>Without it the seed works on one target only, and its function declarations disagree with the runtime's C.</p>
-      </div>
-    </div>
+    <rect x="8" y="226" width="304" height="84" rx="9" class="llvm"/>
+    <text x="20" y="248" class="b">3. Seed -&gt; Stage 1 -&gt; Stage 2 (LLVM)</text>
+    <text x="20" y="270" class="m">Compiles tools/hey_bootstrap.hey,</text>
+    <text x="20" y="290" class="m">then builds native LLVM compiler</text>
 
-    <h2 id="optional-the-details" data-doc-purpose="Look up file layout, sizes and other details.">Optional: the details</h2>
+    <path d="M160,310V330" class="ln" marker-end="url(#ab2)"/>
 
-    <details>
-      <summary>How other compilers bootstrap</summary>
-      <div class="table-wrap">
-      <table>
-        <thead><tr><th>Project</th><th>The seed</th><th>Size</th><th>How it's checked</th></tr></thead>
-        <tbody>
-          <tr><td>Lean 4</td><td>Generated C for compiler, stdlib and Lake, plus its own runtime copy; a bot refreshes it about 4 times a week</td><td>654 MB, 2,630 files</td><td>stage3 must equal stage2</td></tr>
-          <tr><td>Zig</td><td><code>zig1.wasm</code>, built with its C back end, turned into C by <code>wasm2c</code>; refreshed by hand when needed</td><td>about 2.4&ndash;3.2 MiB (637 KB as <code>.zst</code>)</td><td>zig4 must equal zig3</td></tr>
-          <tr><td>Nim</td><td><code>csources_v2</code>, generated C from one fixed Nim version, refreshed rarely by hand</td><td>about 32.7 MB per OS/CPU, 1.87 GB in total</td><td>rebuild until two runs match</td></tr>
-          <tr><td>OCaml</td><td><code>boot/ocamlc</code> bytecode</td><td>7.5 MB</td><td>fixed point</td></tr>
-          <tr><td>Go</td><td>Nothing committed; an older release builds the new one</td><td>0</td><td>reproducible builds</td></tr>
-        </tbody>
-      </table>
-      </div>
-      <p>Physical MIR's 40 record kinds: 14 statement kinds, 14 value kinds, 3 operand kinds, 6 machine types and 3 parameter attributes.</p>
-      <p>Koka and Roc have no seed (their compilers are written in Haskell and in Rust or Zig), but both decide reference counting in an IR before printing code, as Hey does.</p>
-    </details>
+    <rect x="8" y="332" width="304" height="92" rx="9" class="mir"/>
+    <text x="20" y="354" class="b">4. Stage 2 -&gt; Stage 3 Fixpoint Gate</text>
+    <text x="20" y="376" class="mono b">assert(sha256(s2) == sha256(s3))</text>
+    <text x="20" y="398" class="xs">works today · proves zero seed taint</text>
+    <text x="20" y="415" class="xs">in the finished bin/hey toolchain!</text>
+  </svg>
+  <figcaption>The C-compiled seed binary may run slightly slower than an LLVM-compiled binary — and nobody cares, because it runs once to build Stage 1 and is never shipped to users.</figcaption>
+</figure>
 
-    <details>
-      <summary>Where the 2&ndash;6 MB estimate comes from</summary>
-      <ul>
-        <li>An earlier stage-0 C build of the pipeline was 21.1 MB (279,000 lines; later builds 24.5&ndash;27.2 MB) and 0.88 MB with <code>xz</code>. It has no ownership code.</li>
-        <li>C from physical MIR has the <code>.ll</code> file's operation count, which keeps every temporary, reference-count call, shadow slot and guard. The product <code>.ll</code> is 80&ndash;91 MB in normal builds and was 346 MB in one release build.</li>
-        <li>Estimate: about 30&ndash;60 MB of raw C, up to about 120 MB if the 346 MB shape is normal; 2&ndash;6 MB with <code>xz</code>. Even the worst case is under a fifth of Lean's 654 MB seed.</li>
-        <li>Measured since, on the development line: 199 MB of raw C for the three compiler units (137, 59 and 4 MB), 6.1 MB with <code>xz</code>. The raw C is larger than estimated; the packed size is at the top of the estimate.</li>
-        <li>Physical MIR as JSON is bulky (191 KB for a 142-byte test program), so the printer must stream unit by unit and join once per function.</li>
-      </ul>
-      <p><strong>Recommended for the seed runtime:</strong> refuse a seed whose manifest names a different runtime ABI identifier than the tree. Freeze a runtime copy beside the seed, as Lean does, only if refreshes get too frequent.</p>
-      <p>The manifest records the compiler source digest, the language version, the <code>c-portable</code> family name and version, the runtime ABI identifier, a SHA-256 for each unit file, and the generator version.</p>
-    </details>
+<h2 id="is-the-runtime-c-yes" data-doc-purpose="Understand what moved from the retired C monolith into pure-Hey stdlib modules and what stays in the 16-unit C11 OS PAL.">Is the runtime still a big C monolith? No — stdlib is pure Hey over a 16-unit Operating System (OS) Platform Abstraction Layer (PAL)</h2>
+<p>Suppose you compile a small Hey <code>CLI</code> that parses JavaScript Object Notation (<code>JSON</code>) and writes a <code>.tar.zst</code> archive. Earlier releases linked a sprawling C monolith — duplicate stdlib wrappers, a 5,950-line <code>hey_compress.c</code>, C package glue, and a 12,100-line C Abstract Syntax Tree (<code>AST</code>) interpreter (<code>hey_repl.c</code> / <code>hey_interp.c</code>) pinning 371 boxed <code>HeyValue</code> shims.</p>
+<p><strong>What would you predict happened when we deleted those C codecs and rewrote them in pure Hey?</strong> Both binary size and loop overhead dropped, because LLVM doesn't hit a C object wall anymore — it inlines standard library code straight into your loops alongside cached Link-Time Optimization (<code>ThinLTO</code>) <code>PAL</code> bitcode (<a href="hey-compiler-from-source-to-native-1.html#ssa-explained">Compiler 1</a>), while interactive <code>hey</code> / <code>hey -i</code> sessions compile natively through <code>tools/hey_repl.hey</code>:</p>
 
-    <details>
-      <summary>The build order</summary>
-      <ol start="0">
-        <li><strong>The critical path:</strong> physical MIR for every compiler unit with zero refusals, including the fix for the quadratic map clone in <code>hey_mir_physical_fresh</code>. The baseline is 50 minutes and 8.6 GB.</li>
-        <li>Add the <code>c-portable</code> family; a test that expects one String fragment must fail first.</li>
-        <li>Move the shared walker out of HeyLlvm, with LLVM output byte-identical.</li>
-        <li>First slice: one small program that uses a borrowed String, String append, a map updated in place, a loop, a guard and the main bridge, matching the LLVM build's output, exit status and copy counters.</li>
-        <li>Widen family by family, each through one differential gate that compares both printers.</li>
-        <li>Library and archive units.</li>
-        <li>The whole compiler seed and the fixed point on Mac and Linux, recording size, build time and peak memory.</li>
-        <li>Switch the Makefile seed targets to the committed seed directory (<code>seed/</code> on the development line) and add <code>make update-seed</code>.</li>
-        <li>Delete the stage-0 path, the old seed bundle, <code>stdlib/HeyC.hey</code> and the stage-0-only gates.</li>
-      </ol>
-      <p>Steps 1&ndash;4 need only small programs, so they can run alongside step 0.</p>
-      <p><strong>The two-step rule:</strong> the seed may lag, because it only has to <em>accept</em> today's compiler source. A feature the compiler itself wants lands first, the seed is refreshed, and only then does the compiler use it.</p>
-    </details>
+<figure>
+  <div class="dual-svg">
+    <svg viewBox="0 0 320 392" role="img" aria-labelledby="fpal-old-t fpal-old-d">
+      <title id="fpal-old-t">Retired C monolith and C interpreter</title>
+      <desc id="fpal-old-d">Retired architecture: C interpreter hey_repl.c and hey_interp.c (~12,100 lines), C codecs hey_compress.c (~5,950 lines), C package solver, and duplicate C stdlib wrappers pinned 371 boxed HeyValue shims behind an opaque runtime.o wall.</desc>
+      <rect x="6" y="6" width="308" height="380" rx="12" class="old"/>
+      <text x="18" y="29" class="b">Retired: Monolithic C Runtime</text>
+      <text x="18" y="49" class="xs">Permanently deleted from the tree</text>
 
-    <details>
-      <summary>Main risks</summary>
-      <ul>
-        <li>Without the <code>c-portable</code> family, the seed's function declarations disagree with the runtime's C definitions. That is undefined behavior, even where it happens to work.</li>
-        <li>Physical MIR must cover the whole compiler first. The C printer can't get ahead of it.</li>
-        <li>The first seed is generated by the slow route: 50+ minutes and 8.6 GB until the map-clone fix lands.</li>
-        <li>C rules: signed overflow (use unsigned arithmetic), strict aliasing (use <code>memcpy</code>), no guaranteed tail calls (the deep-recursion stack limit still applies), <code>__builtin_unreachable</code> needs a fallback on MSVC, and failure unwinding must behave the same at <code>-O2</code>.</li>
-        <li>Seed drift: covered by the fixed point, a single writer, and a gate that refuses compiler source needing a newer seed than the committed one.</li>
-        <li>The two runtime tests that force copy-on-write mistakes must still turn the gates red against the C seed.</li>
-      </ul>
-    </details>
+      <rect x="16" y="64" width="288" height="70" rx="8" class="box"/>
+      <text x="26" y="87" class="b">C AST Interpreter &amp; REPL</text>
+      <text x="26" y="109" class="m">hey_repl.c + 371 HeyValue shims</text>
 
-    <h2 id="sources" data-doc-purpose="Find the records and references behind the page.">Sources</h2>
-    <ul>
-      <li>Calling conventions:
-        <a href="https://github.com/ARM-software/abi-aa/blob/main/aapcs64/aapcs64.rst">Procedure Call Standard for the Arm 64-bit Architecture (AAPCS64)</a>;
-        <a href="https://gitlab.com/x86-psABIs/x86-64-ABI">System V Application Binary Interface, AMD64 Architecture Processor Supplement</a>;
-        <a href="https://learn.microsoft.com/en-us/cpp/build/x64-calling-convention">Microsoft: x64 calling convention</a></li>
-      <li><a href="https://github.com/leanprover/lean4/blob/master/doc/dev/bootstrap.md">Lean 4: bootstrapping</a>;
-        <a href="https://lean-lang.org/doc/reference/latest/releases/v4.30.0/">Lean 4.30.0 release notes</a>;
-        Ullrich and de Moura, "Counting Immutable Beans", IFL 2019</li>
-      <li><a href="https://ziglang.org/news/goodbye-cpp/">Zig: Goodbye to the C++ Implementation of Zig</a></li>
-      <li><a href="https://github.com/nim-lang/csources_v2">Nim csources_v2</a>;
-        <a href="https://nim-lang.org/docs/destructors.html">Nim destructors and ARC/ORC</a></li>
-      <li><a href="https://github.com/ocaml/ocaml/tree/trunk/boot">OCaml boot/</a></li>
-      <li><a href="https://go.dev/doc/install/source">Go: installing from source</a>;
-        <a href="https://go.dev/blog/rebuild">Perfectly Reproducible, Verified Go Toolchains</a></li>
-      <li>Reinking, Xie, de Moura and Leijen, "Perceus: Garbage Free Reference Counting with Reuse", PLDI 2021;
-        <a href="https://github.com/koka-lang/koka">Koka</a>; <a href="https://github.com/roc-lang/roc">Roc</a></li>
-      <li>Hey: <code>stdlib/HeyMirPhysical.hey</code>, <code>stdlib/HeyMirOwnership.hey</code>, <code>stdlib/HeyMirVerify.hey</code>, <code>stdlib/HeyMirLlvm.hey</code>, <code>stdlib/HeyMirC.hey</code>, <code>runtime/hey_str.h</code>,
-        the ThinLTO OS <code>PAL</code> bitcode targets, and the Makefile <code>seed/</code> targets. Companion page:
-        <a href="hey-compiler-from-source-to-native-1.html">Compiler 1: how the Hey compiler turns source into native code</a></li>
-    </ul>
+      <rect x="16" y="146" width="288" height="70" rx="8" class="box"/>
+      <text x="26" y="169" class="b">C Codecs &amp; Package Glue</text>
+      <text x="26" y="191" class="m">hey_compress.c + package .inc</text>
 
-    <section id="notes" aria-labelledby="notes-h">
-      <h2 id="notes-h" data-doc-purpose="Follow the commit notes attached to this page.">Notes</h2>
-      <ol>
-        <li id="n1">Initial three-unit C bootstrap seed reaching byte-identical fixed point between generations B and C: 4c5b65.</li>
-        <li id="n2">Development-line seed size and runtime line-count baseline: 90e383.</li>
-        <li id="n3">Unified eight-stage native pipeline (<code>tools/hey_selfc_pipeline.hey</code>), linear pass updates, dynamic receiver COW fusion, and verified <code>stage2 == stage3</code> self-hosting in release 607a: 835943.</li>
-        <li id="n4">Zero-bridge <code>stdlib/HeyMirC.hey</code> verified MIR C emitter, regenerated C seed, and removal of legacy stage-0 / C-node bridge files in release 608a: 4d905b, c91089.</li>
-        <li id="n5">Retirement of <code>hey_compress.c</code>, <code>hey_package_project.inc</code>, the C AST interpreter (<code>hey_repl.c</code> / <code>hey_interp.c</code>), and duplicate C stdlib wrappers in favor of pure-Hey <code>stdlib/*.hey</code> over cached ThinLTO OS <code>PAL</code> bitcode in <code>0.99.610a</code>.</li>
-      </ol>
-    </section>
-  </main>
+      <rect x="16" y="228" width="288" height="70" rx="8" class="box"/>
+      <text x="26" y="251" class="b">Duplicate C Stdlib Facades</text>
+      <text x="26" y="273" class="m">Json, Http, Web, Text, Path, Jobs</text>
 
-  <footer>
-    <p>Sizes for other projects are as their repositories showed when measured; the Hey seed estimate was made before a seed existed, and the initial measured seed size comes from the bring-up baseline (<a href="#n2">Note 2</a>).</p>
+      <rect x="16" y="312" width="288" height="62" rx="8" class="old"/>
+      <text x="160" y="338" text-anchor="middle" class="b">Opaque runtime.o Wall</text>
+      <text x="160" y="359" text-anchor="middle" class="xs">Blocked LLVM loop inlining</text>
+    </svg>
+
+    <svg viewBox="0 0 320 392" role="img" aria-labelledby="fpal-new-t fpal-new-d">
+      <title id="fpal-new-t">0.99.613a pure-Hey standard library over 16-unit C11 OS PAL</title>
+      <desc id="fpal-new-d">0.99.613a boundary (works today): pure-Hey stdlib/*.hey and compiled hey -i REPL lower through MIR-SSA to LLVM SSA, linking against the 16-unit C11 runtime and Operating System Platform Abstraction Layer (runtime/hey_runtime_bundle.c, cached as ThinLTO pal.bc).</desc>
+      <rect x="6" y="6" width="308" height="380" rx="12" class="llvm"/>
+      <text x="18" y="29" class="b">0.99.613a: Pure Hey + 16-Unit PAL</text>
+      <text x="18" y="49" class="xs b">works today · ThinLTO -flto=thin</text>
+
+      <rect x="16" y="64" width="288" height="96" rx="8" class="mir"/>
+      <text x="26" y="87" class="b">Pure-Hey stdlib/*.hey + hey -i</text>
+      <text x="26" y="109" class="m">Compress, Json, Web, Http, Jobs,</text>
+      <text x="26" y="129" class="m">Packages, Text, Bytes, Map, Bits</text>
+      <text x="26" y="149" class="xs">Compiles via MIR-SSA -&gt; LLVM SSA</text>
+
+      <line x1="160" y1="160" x2="160" y2="184" class="ln"/>
+
+      <rect x="16" y="184" width="288" height="114" rx="8" class="box"/>
+      <text x="26" y="207" class="b">16-Unit C11 Runtime &amp; OS PAL</text>
+      <text x="26" y="229" class="m">pal_fs_io · pal_net_tls · pal_web</text>
+      <text x="26" y="249" class="m">pal_process_env · pal_crypto · ffi</text>
+      <text x="26" y="269" class="m">M:N actors · 27-class slab · HeyStr</text>
+      <text x="26" y="288" class="xs">hey_runtime_bundle.c (pal.bc)</text>
+
+      <rect x="16" y="312" width="288" height="62" rx="8" class="llvm"/>
+      <text x="160" y="338" text-anchor="middle" class="b">Inlined Across OS Boundary</text>
+      <text x="160" y="359" text-anchor="middle" class="xs">0 HeyValue C-stdlib shims</text>
+    </svg>
+  </div>
+  <figcaption>In <code>0.99.613a</code> (<span class="pill good">works today</span>), codecs, formats, web routing, package solving, and interactive <code>hey -i</code> sessions compile from pure Hey; C owns only the 16-unit runtime and OS <code>PAL</code>.</figcaption>
+</figure>
+
+<h2 id="the-portable-string-keeps-its-16-bytes-it-costs-one-mir-abi-family-and-some-bootstrap-speed" data-doc-purpose="Weigh how the 16-byte HeyStr travels across c-portable C seed calls vs native LLVM targets.">How does one C seed handle 16-byte Strings on Mac, Linux, and Windows?</h2>
+<p>A platform <code>ABI</code> decides how a 16-byte <code>HeyStr</code> — inline short UTF-8 text or a 4-byte prefix plus an 8-byte Simple Dynamic Strings (<code>SDS</code>) buffer pointer — crosses a function call: in two 64-bit registers on ARM64 (<code>AAPCS64</code>, Procedure Call Standard for the Arm 64-bit Architecture) and Linux x86-64 (System V <code>AMD64</code>), or by hidden pointer on Windows x64. If the committed C seed hardcoded ARM64 register pairs, it wouldn't compile on Windows or x86-64! Instead, MIR's <code>c-portable</code> target family passes <code>HeyStr</code> by value as a standard C struct, letting the host C11 compiler apply its own platform ABI:</p>
+
+<figure>
+  <svg viewBox="0 0 320 296" role="img" aria-labelledby="f3t f3d">
+    <title id="f3t">16-byte HeyStr layout and c-portable struct passing</title>
+    <desc id="f3d">16-byte HeyStr value in runtime/hey_str.h (works today): Short string packs 4B length + 12B inline UTF-8; Long string packs 4B length + 4B prefix + 8B tagged SDS pointer. Below: HeyMirLlvm spells target registers ([2 x i64] or Win64 pointer), while HeyMirC passes struct HeyStr so any C11 compiler applies the matching native ABI.</desc>
+    <rect x="6" y="6" width="308" height="284" rx="10" class="box"/>
+    <text x="18" y="28" class="b">HeyStr: 16 Bytes Everywhere</text>
+    <text x="18" y="47" class="xs b">works today · runtime/hey_str.h</text>
+
+    <rect x="18" y="58" width="76" height="40" rx="5" class="mir"/>
+    <text x="56" y="83" text-anchor="middle" class="mono b">len 4B</text>
+    <rect x="98" y="58" width="204" height="40" rx="5" class="llvm"/>
+    <text x="200" y="83" text-anchor="middle" class="mono">short: &lt;=12B inline text</text>
+
+    <rect x="18" y="106" width="76" height="40" rx="5" class="mir"/>
+    <text x="56" y="131" text-anchor="middle" class="mono b">len 4B</text>
+    <rect x="98" y="106" width="72" height="40" rx="5" class="c"/>
+    <text x="134" y="131" text-anchor="middle" class="mono">pfx 4B</text>
+    <rect x="174" y="106" width="128" height="40" rx="5" class="llvm"/>
+    <text x="238" y="131" text-anchor="middle" class="mono">SDS ptr 8B</text>
+
+    <rect x="18" y="160" width="284" height="54" rx="7" class="llvm"/>
+    <text x="28" y="182" class="b">HeyMirLlvm (target-exact):</text>
+    <text x="28" y="202" class="mono">[2 x i64] regs | win64 indirect</text>
+
+    <rect x="18" y="222" width="284" height="56" rx="7" class="c"/>
+    <text x="28" y="244" class="b">HeyMirC (c-portable seed):</text>
+    <text x="28" y="264" class="mono">HeyStr by value -&gt; host cc ABI!</text>
+  </svg>
+  <figcaption>One <code>4.7 MiB</code> C seed compiles cleanly on macOS ARM64/x64, Linux x64/ARM64, and Windows x64 — and you don't pay a single extra instruction on Strings in LLVM-built programs.</figcaption>
+</figure>
+
+<div class="table-wrap">
+<table>
+  <thead><tr><th>Platform</th><th><code>HeyMirLlvm.hey</code> Carrier</th><th><code>HeyMirC.hey</code> (<code>HeyStr</code> by value)</th></tr></thead>
+  <tbody>
+    <tr><td>macOS &amp; Linux ARM64</td><td><code>[2 x i64]</code> (<code>aarch64-reg2</code>)</td><td>Two registers (<code>x0:x1</code>, AAPCS64)</td></tr>
+    <tr><td>macOS &amp; Linux x86-64</td><td><code>{ i64, i64 }</code> (<code>sysv-reg2</code>)</td><td>Two registers (<code>rdi:rsi</code>, SysV AMD64)</td></tr>
+    <tr><td>Windows x86-64</td><td>Indirect pointer (<code>win64-sret-indirect</code>)</td><td>Hidden reference (Microsoft x64 ABI)</td></tr>
+  </tbody>
+</table>
+</div>
+
+<h2 id="the-decisions" data-doc-purpose="Weigh why Hey prints verified MIR to C11 instead of bootstrapping from a prior release binary.">Why print verified MIR to C11 instead of downloading a prior binary?</h2>
+<div class="cards">
+  <div class="card decided">
+    <span class="pill decided">works today</span>
+    <h3><code>HeyMirC.hey</code> is the permanent bootstrap</h3>
+    <p>Reads verified MIR alongside <code>HeyMirLlvm.hey</code>; allowed us to delete Stage-0 C, legacy AST bundles, and <code>HeyC.hey</code>.</p>
+  </div>
+  <div class="card decided">
+    <span class="pill decided">works today</span>
+    <h3>Two-unit <code>4.7 MiB</code> seed in git</h3>
+    <p><code>hey_selfc_pipeline.c.tar.xz</code> (<code>3.6 MiB</code>) + <code>hey_resolve.c.tar.xz</code> (<code>1.1 MiB</code>) + <code>manifest.json</code>, unpacked in memory by <code>bootstrap.c</code>.</p>
+  </div>
+  <div class="card decided">
+    <span class="pill decided">works today</span>
+    <h3><code>c-portable</code> ABI in MIR</h3>
+    <p>Keeps seed function declarations 100% ABI-compatible with <code>runtime/hey_runtime_bundle.c</code> across ARM64, SysV x64, and Win64.</p>
+  </div>
+  <div class="card dropped">
+    <h3>Not chosen: bootstrapping from the previous binary release</h3>
+    <p>Go's approach was not chosen because any compiler-used feature would wait a full release cycle, whereas the in-repo C seed refreshes atomically in one commit.</p>
+  </div>
+</div>
+
+<h2 id="optional-the-details" data-doc-purpose="Compare seed sizes with Lean 4, Zig, Nim, OCaml, and Go, and inspect manifest checks.">Optional details: how Hey's <code>4.7 MiB</code> seed compares to other self-hosted compilers</h2>
+<details>
+  <summary>Seed size &amp; fixed-point comparison across languages</summary>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>Compiler</th><th>Committed Seed</th><th>Checked-In Size</th><th>Verification Gate</th></tr></thead>
+    <tbody>
+      <tr><td><strong>Hey (<code>0.99.613a</code>)</strong></td><td>2 C11 archives from verified MIR + <code>bootstrap.c</code></td><td><strong>4.7 MiB</strong> (<code>54.0 MB</code> raw C)</td><td><code>stage2 == stage3</code> SHA-256</td></tr>
+      <tr><td>Lean 4</td><td>Generated C for compiler, stdlib &amp; Lake</td><td>~654 MB (2,630 files)</td><td><code>stage3 == stage2</code></td></tr>
+      <tr><td>Zig</td><td><code>zig1.wasm.zst</code> + <code>wasm2c</code> C interpreter</td><td>~637 KB (<code>.zst</code>)</td><td><code>zig4 == zig3</code></td></tr>
+      <tr><td>Nim</td><td><code>csources_v2</code> per-OS/CPU C snapshots</td><td>~32.7 MB/target (1.87 GB repo)</td><td>Fixed-point rebuild</td></tr>
+      <tr><td>OCaml</td><td><code>boot/ocamlc</code> bytecode image</td><td>~7.5 MB</td><td>Fixed-point bootstrap</td></tr>
+      <tr><td>Go</td><td>None committed (requires prior Go binary)</td><td>0 B in git</td><td>Reproducible toolchain build</td></tr>
+    </tbody>
+  </table>
+  </div>
+</details>
+
+<details>
+  <summary>What <code>seed/manifest.json</code> locks down</summary>
+  <p>In <code>0.99.613a</code>, <code>seed/manifest.json</code> (schema v3) records the exact runtime <code>abi_id</code>, <code>hey_version</code>, producer LLVM SHA-256, <code>c-portable</code> target profile, <code>stdlib:Xz</code> compressor version, and per-unit <code>source_sha256</code>, <code>ordered_mir_sha256</code>, <code>c_sha256</code>, and <code>file_sha256</code>. Before invoking <code>cc</code>, <code>bootstrap.c</code> verifies both <code>seed/SHA256SUMS</code> and every decompressed byte stream, scrubbing foreign <code>HEY_*</code> environment variables so another checkout on your machine won't ever taint a bootstrap build.</p>
+</details>
+
+<h2 id="sources" data-doc-purpose="Find the primary ABI specs, compiler papers, and repository files.">Sources</h2>
+<ul>
+  <li>Calling conventions: <a href="https://github.com/ARM-software/abi-aa/blob/main/aapcs64/aapcs64.rst">AAPCS64 (ARM64)</a> · <a href="https://gitlab.com/x86-psABIs/x86-64-ABI">System V AMD64 ABI</a> · <a href="https://learn.microsoft.com/en-us/cpp/build/x64-calling-convention">Microsoft x64 calling convention</a></li>
+  <li>Self-hosting designs: <a href="https://github.com/leanprover/lean4/blob/master/doc/dev/bootstrap.md">Lean 4 bootstrap</a> · <a href="https://ziglang.org/news/goodbye-cpp/">Zig: Goodbye to C++</a> · <a href="https://github.com/nim-lang/csources_v2">Nim csources_v2</a> · <a href="https://go.dev/blog/rebuild">Verified Go Toolchains</a> · Reinking et al., <a href="https://www.microsoft.com/en-us/research/wp-content/uploads/2021/06/perceus-pldi21.pdf">Perceus (PLDI 2021)</a></li>
+  <li>Hey repository owners: <code>bootstrap.c</code>, <code>runtime/hey_xz_boot.h</code>, <code>runtime/hey_runtime_bundle.c</code>, <code>seed/manifest.json</code>, <code>tools/hey_bootstrap.hey</code>, <code>tools/hey_bootstrap_seed.hey</code>, <code>stdlib/HeyMirVerify.hey</code>, <code>stdlib/HeyMirLlvm.hey</code>, <code>stdlib/HeyMirC.hey</code>. Companion: <a href="hey-compiler-from-source-to-native-1.html">Compiler 1: From source to native</a>.</li>
+</ul>
+
+<section class="notes" id="notes" aria-labelledby="notes-h">
+  <h2 id="notes-h" data-doc-purpose="Follow the commit notes attached to Hey's C-seed cutover.">Notes</h2>
+  <ol>
+    <li id="n1">Initial C bootstrap seed reaching byte-identical fixed point between generations B and C: <code>4c5b65</code>.</li>
+    <li id="n2">Early three-unit bring-up seed size baseline before pass linearizations and 2-unit consolidation: <code>90e383</code>.</li>
+    <li id="n3">Unified eight-stage native pipeline (<code>tools/hey_selfc_pipeline.hey</code>), linear pass updates, dynamic receiver Copy-on-Write (<code>COW</code>) fusion, and verified <code>stage2 == stage3</code> self-hosting in release 607a: <code>835943</code>.</li>
+    <li id="n4">Zero-bridge <code>stdlib/HeyMirC.hey</code> verified-MIR C emitter and removal of Stage-0 C compiler files in release 608a: <code>4d905b</code>, <code>c91089</code>.</li>
+    <li id="n5">Pure-Hey <code>stdlib/*.hey</code> over cached ThinLTO OS <code>PAL</code> bitcode and C-interpreter retirement in release 610a; 1,014-line Pure-C11 <code>bootstrap.c</code>, 16-unit <code>hey_runtime_bundle.c</code>, and 2-unit <code>4.7 MiB</code> <code>0.99.613a</code> seed: <code>f92d7cc59</code>.</li>
+  </ol>
+</section>
+</main>
+
+<footer>
+  <p>Read next: <a href="hey-compiler-from-source-to-native-1.html">Compiler 1: How the Hey compiler turns source into native code</a> · <a href="hey-compiler-cross-compile-targets-3.html">Compiler 3: Hey cross-compile targets</a> · <a href="hey-decisions.html">Every Hey decision</a></p>
   <p class="site-copyright" style="margin-top:0.75rem;font-size:0.85rem;opacity:0.78">© 2014–2027 JayTeeSF. All rights reserved.</p>
 </footer>
+</div>
 </body>
 </html>

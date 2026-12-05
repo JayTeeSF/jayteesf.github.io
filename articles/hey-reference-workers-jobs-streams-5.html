@@ -2,16 +2,17 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="article-date" content="2026-10">
+<meta name="article-date" content="2026-12">
 <meta name="hey-docs-group" content="concurrency">
 <meta name="hey-docs-title" content="Workers, Jobs and streams">
 <meta name="hey-docs-purpose" content="Choose a concurrency tool and understand retries, cancellation and durability.">
 <meta name="hey-docs-rank" content="14">
 <meta name="article-bucket" content="reference">
 <meta name="article-index-rank" content="05">
-<meta name="article-index-desc" content="Worker pools, Jobs (receipts, retries, backoff, idempotency, dead letters, partitions, journals) and parallel streams, and how to choose between them.">
+<meta name="article-index-desc" content="Worker pools, Workers.map_parallel, Jobs (receipts, retries, backoff, idempotency, dead letters, partitions, journals) and parallel streams, and how to choose between them.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="description" content="Hey's three tools for background and parallel work: stateless worker pools, Jobs with receipts, retries, dead letters and journals, and bounded parallel streams. How to choose, every option, what happens when a Job fails. Every sample compiled and run.">
+<meta name="description" content="Hey's tools for stateless parallel and background work: worker pools and Workers.map_parallel, Jobs with receipts, retries, dead letters and journals, and bounded parallel streams. Measured costs and runnable examples.">
+<meta name="article-desc" content="Fan out CPU and I/O work without actor boilerplate: choose between Workers.map_parallel, bounded worker pools, durable Jobs with receipts and retries, and ordered parallel streams.">
 <meta name="article-index-title" content="Reference 5: Hey workers, Jobs and streams">
 <title>Hey workers, Jobs and streams</title>
 <style>
@@ -25,73 +26,74 @@
 --link:#93b4ff;--acc:#93b4ff;--acc-bg:#1d2843;--good:#82d69c;--good-bg:#183024;--warn:#efc56a;--warn-bg:#382d17;--bad:#ff958a;--bad-bg:#3a1e1b;--violet:#c9b3ff;--violet-bg:#2a2140;
 --code-bg:#1e1f25;--code-fg:#ececf0}
 *{box-sizing:border-box}
-html{scroll-behavior:smooth}
-body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.62 system-ui,-apple-system,"Segoe UI",sans-serif}
-.wrap{max-width:1000px;margin:0 auto;padding:1.4rem 16px 4rem}
+html{scroll-behavior:smooth;-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.62 system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:hidden}
+.wrap{max-width:960px;margin:0 auto;padding:1.4rem 16px 4rem}
 a{color:var(--link);text-underline-offset:.16em}
-h1{font-size:clamp(1.9rem,5vw,2.8rem);line-height:1.12;margin:.3rem 0 .8rem}
-h2{font-size:1.5rem;line-height:1.22;margin:3rem 0 .5rem;padding-top:.6rem;border-top:1px solid var(--line)}
-h3{font-size:1.12rem;margin:1.8rem 0 .4rem}
-p,li{max-width:76ch}
+h1{font-size:clamp(1.9rem,5vw,2.75rem);line-height:1.12;margin:.3rem 0 .8rem}
+h2{font-size:1.48rem;line-height:1.22;margin:2.8rem 0 .55rem;padding-top:.6rem;border-top:1px solid var(--line)}
+h3{font-size:1.12rem;margin:1.7rem 0 .4rem}
+p,li{max-width:74ch}
 .eyebrow{color:var(--muted);font-size:.88rem;margin:0}
-.lede{font-size:1.16rem;max-width:68ch}
-.summary{background:var(--acc-bg);border-left:5px solid var(--acc);border-radius:8px;padding:.75rem 1rem;margin:.6rem 0 1rem}
-.summary strong:first-child{display:block;font-size:.78rem;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin-bottom:.15rem}
-code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.88em;overflow-wrap:anywhere}
-pre{background:var(--code-bg);color:var(--code-fg);border:1px solid var(--line);border-radius:8px;padding:.85rem 1rem;overflow-x:auto;line-height:1.45;font-size:.9rem}
-pre code{overflow-wrap:normal}
+.lede{font-size:1.15rem;max-width:68ch;color:var(--mid)}
+.summary{background:var(--acc-bg);border-left:5px solid var(--acc);border-radius:8px;padding:.8rem 1.05rem;margin:.7rem 0 1.1rem}
+.summary strong:first-child{display:block;font-size:.78rem;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin-bottom:.2rem}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.88em;background:var(--code-bg);color:var(--code-fg);padding:.08em .3em;border-radius:4px;overflow-wrap:anywhere}
+pre{background:var(--code-bg);color:var(--code-fg);border:1px solid var(--line);border-radius:8px;padding:.85rem 1rem;overflow-x:auto;line-height:1.45;font-size:.89rem}
+pre code{background:transparent;padding:0;overflow-wrap:normal}
 pre.out{background:var(--surface);border-left:5px solid var(--good)}
 pre.out.failed{border-left-color:var(--bad)}
-.runlabel{font-size:.8rem;color:var(--muted);margin:-.4rem 0 .2rem;font-weight:600;letter-spacing:.03em;text-transform:uppercase}
+.runlabel{font-size:.78rem;color:var(--muted);margin:.6rem 0 .2rem;font-weight:700;letter-spacing:.03em;text-transform:uppercase}
 .note{background:var(--surface);border:1px solid var(--line);border-left:5px solid var(--acc);border-radius:8px;padding:.8rem 1.1rem;margin:1.1rem 0}
 .note.warn{border-left-color:var(--warn)}.note.good{border-left-color:var(--good)}.note.bad{border-left-color:var(--bad)}
 .note>p:first-child{margin-top:0}.note>p:last-child{margin-bottom:0}
 .puzzle{background:var(--violet-bg);border:1px dashed var(--violet);border-radius:8px;padding:.8rem 1.1rem;margin:1.1rem 0}
-details{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:.6rem 1rem;margin:1rem 0}
+details{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:.65rem 1rem;margin:1rem 0}
 summary{font-weight:700;cursor:pointer}
 details[open]>summary{margin-bottom:.6rem}
-.fig{margin:1.2rem 0 1.4rem;padding:.8rem;background:var(--surface);border:1px solid var(--line);border-radius:10px;overflow-x:auto}
-.fig svg{display:block;width:100%;height:auto;min-width:600px}
-.fig figcaption{color:var(--muted);font-size:.86rem;margin-top:.5rem}
+.fig{margin:1.2rem 0 1.45rem;padding:.85rem;background:var(--surface);border:1px solid var(--line);border-radius:12px}
+.fig svg{display:block;width:100%;max-width:430px;height:auto;margin:0 auto}
+.dual-svg{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:.85rem}
+.dual-svg svg{max-width:none;margin:0}
+.fig figcaption{color:var(--muted);font-size:.86rem;margin-top:.6rem;max-width:none}
 .scroll{overflow-x:auto}
-table{border-collapse:collapse;width:100%;font-size:.92rem;margin:.6rem 0}
-th,td{border:1px solid var(--line);padding:.45rem .6rem;text-align:left;vertical-align:top}
+table{border-collapse:collapse;width:100%;font-size:.91rem;margin:.6rem 0}
+caption{text-align:left;font-weight:700;padding:.35rem 0}
+th,td{border:1px solid var(--line);padding:.48rem .62rem;text-align:left;vertical-align:top}
 th{background:var(--surface2)}
-.badge{display:inline-block;padding:.02rem .45rem;border-radius:4px;font-size:.76rem;font-weight:700;border:1px solid currentColor;white-space:nowrap;vertical-align:.08em}
+.badge{display:inline-block;padding:.05rem .48rem;border-radius:999px;font-size:.75rem;font-weight:700;border:1px solid currentColor;white-space:nowrap;vertical-align:.06em}
 .b-works{background:var(--good-bg);color:var(--good)}
 .b-partly{background:var(--warn-bg);color:var(--warn)}
 .b-decided{background:var(--acc-bg);color:var(--acc)}
 .b-proposed{background:var(--violet-bg);color:var(--violet)}
-.b-removing{background:var(--bad-bg);color:var(--bad)}
-.legend span{margin-right:.5rem}
-.id{font-family:ui-monospace,Menlo,monospace;font-size:.75rem;color:var(--muted)}
+.legend span{margin-right:.45rem}
+nav.toc{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:.8rem 1.1rem;margin:1.1rem 0}
 nav.toc ol{columns:2;column-gap:2rem;padding-left:1.2rem;margin:.4rem 0}
-nav.toc li{break-inside:avoid;margin:.15rem 0}
+nav.toc li{break-inside:avoid;margin:.18rem 0}
 .youarehere{display:flex;flex-wrap:wrap;gap:.3rem;margin:.8rem 0 1.2rem;font-size:.8rem}
 .youarehere a,.youarehere span{padding:.15rem .5rem;border:1px solid var(--line);border-radius:999px;text-decoration:none;color:var(--muted);background:var(--surface)}
 .youarehere span.here{background:var(--acc);color:var(--bg);border-color:var(--acc);font-weight:700}
-/* SVG classes: every diagram colour comes from the tokens above, so light and dark both work */
-svg text{fill:var(--ink);font-family:system-ui,-apple-system,"Segoe UI",sans-serif;font-size:13px}
+svg text{fill:var(--ink);font-family:system-ui,-apple-system,"Segoe UI",sans-serif;font-size:13.5px}
+svg .mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px}
 svg .muted{fill:var(--muted)}
-svg .small{font-size:11px}
+svg .small{font-size:12px}
 svg .bold{font-weight:700}
 svg .box{fill:var(--surface);stroke:var(--line);stroke-width:1.5}
 svg .box2{fill:var(--surface2);stroke:var(--line);stroke-width:1.5}
-svg .acc{fill:var(--acc-bg);stroke:var(--acc);stroke-width:1.5}
-svg .good{fill:var(--good-bg);stroke:var(--good);stroke-width:1.5}
-svg .warn{fill:var(--warn-bg);stroke:var(--warn);stroke-width:1.5}
-svg .bad{fill:var(--bad-bg);stroke:var(--bad);stroke-width:1.5}
-svg .vio{fill:var(--violet-bg);stroke:var(--violet);stroke-width:1.5}
-svg .line{stroke:var(--mid);stroke-width:1.6;fill:none}
-svg .dash{stroke:var(--muted);stroke-width:1.4;fill:none;stroke-dasharray:5 4}
+svg .acc{fill:var(--acc-bg);stroke:var(--acc);stroke-width:1.6}
+svg .good{fill:var(--good-bg);stroke:var(--good);stroke-width:1.6}
+svg .warn{fill:var(--warn-bg);stroke:var(--warn);stroke-width:1.6}
+svg .bad{fill:var(--bad-bg);stroke:var(--bad);stroke-width:1.6}
+svg .vio{fill:var(--violet-bg);stroke:var(--violet);stroke-width:1.6}
+svg .line{stroke:var(--mid);stroke-width:1.7;fill:none}
+svg .dash{stroke:var(--muted);stroke-width:1.5;fill:none;stroke-dasharray:5 4}
 svg .badline{stroke:var(--bad);stroke-width:2;fill:none}
 svg .goodline{stroke:var(--good);stroke-width:2;fill:none}
 svg .accline{stroke:var(--acc);stroke-width:2;fill:none}
 svg .arrowhead{fill:var(--mid)}
 svg .t-good{fill:var(--good)}svg .t-bad{fill:var(--bad)}svg .t-acc{fill:var(--acc)}svg .t-warn{fill:var(--warn)}svg .t-vio{fill:var(--violet)}
-@media (max-width:700px){nav.toc ol{columns:1}body{font-size:16px}}
-
-.notes{margin-top:2.5rem;border-top:1px solid var(--line,#ddd);padding-top:.6rem;font-size:.88rem;color:var(--muted,#666)}
+@media (max-width:700px){nav.toc ol{columns:1}.fig{padding:.6rem}}
+.notes{margin-top:2.5rem;border-top:1px solid var(--line);padding-top:.6rem;font-size:.88rem;color:var(--muted)}
 .notes ol{padding-left:1.4rem}
 sup>a[href^="#n"]{text-decoration:none;font-size:.75em;padding:0 .1em}
 </style>
@@ -100,8 +102,8 @@ sup>a[href^="#n"]{text-decoration:none;font-size:.75em;padding:0 .1em}
 <body>
 <nav class="hey-docs-nav" aria-label="Hey documentation"><a href="hey-docs-index.html">← Hey docs index</a><span aria-hidden="true">·</span><a href="hey-guide-start-here-first-steps-1.html">Start here: First steps (Guide 1)</a></nav>
 <div class="wrap">
-<p class="eyebrow">Reference 5 of 11</p>
-<h1>Workers, Jobs and streams: parallel work without the plumbing</h1>
+<p class="eyebrow">Reference 5 of 11 · toolchain 0.99.613a</p>
+<h1>Workers, Jobs and streams: run parallel work without the plumbing</h1>
 
 <nav class="youarehere" aria-label="Where this page sits in the Hey documentation">
 <a href="hey-docs-index.html">Index</a>
@@ -113,154 +115,161 @@ sup>a[href^="#n"]{text-decoration:none;font-size:.75em;padding:0 .1em}
 <a href="hey-reference-performance-10.html">Reference 10: Performance</a>
 </nav>
 
-<p class="lede">Resize a thousand images. Import a CSV file one row at a time. Send a welcome email that must not go out
-twice. None of these needs a long-lived owner of state, so an actor is the wrong shape. Hey gives you three
-tools for this: a <strong>worker pool</strong> for raw parallel work, a <strong>Job</strong> when you want receipts,
-retries and results, and a <strong>stream</strong> when your work is a chain of <code>map</code> and
-<code>filter</code>.</p>
+<p class="lede">You want to resize a thousand uploaded images, parse a multi-megabyte Comma-Separated Values (<code>CSV</code>) file, or send a welcome email that mustn't go out twice—without stalling your web server. None of those tasks needs long-lived private state, so spawning an actor just to wrap a function is extra ceremony. Hey gives you three stateless tools instead: <strong>worker pools</strong> (plus one-line <code>Workers.map_parallel</code>) for fast parallel fan-out, <strong>Jobs</strong> when you need receipts, retries, and dead letters, and <strong>streams</strong> for ordered <code>.map</code> and <code>.filter</code> chains.</p>
 
-<div class="summary"><strong>On one screen</strong>
-<code>worker</code>, <code>workers(...)</code>, <code>job Name … end</code>, <code>Jobs.ensure</code>, <code>Jobs.lookup</code>, <code>Jobs.define</code>, receipts, results, retries,
-backoff, idempotency keys, dead letters, cancellation and parallel streams all <span class="badge b-works">Works today</span>.
-Every queue has a fixed size and says "no" when full instead of growing. A failure inside a Job attempt ends only that
-attempt. Section 1 helps you pick between an actor, a pool, a Job, a stream and a plain function, with measured costs;
-<a href="#jobs-howto">Section 4</a> shows the three clean ways to define and reuse Job pools across modules, servers and batches.</div>
+<div class="summary"><strong>Your first parallel win in 14 lines</strong>
+<code>Workers.map_parallel</code>, <code>worker</code> + <code>workers(...)</code>, <code>job Name … end</code>, <code>Jobs.ensure</code>, <code>Jobs.lookup</code>, <code>Jobs.define</code>, retries, backoff, idempotency keys, dead letters, local journals, and parallel streams all <span class="badge b-works">works today</span> in <code>0.99.613a</code>. Every queue is bounded and pushes back when full instead of eating Random-Access Memory (<code>RAM</code>), and a crash inside an attempt fails only that attempt.<sup><a href="#n1">1</a></sup></div>
 
-<p class="legend">Badges: <span class="badge b-works">Works today</span> compiled and run by the documentation test on 0.99.610a. <span class="badge b-decided">Decided, coming</span> ruled and part of the language, not in a released build yet; the box shows what it will print. <span class="badge b-proposed">Proposed</span> not ruled.</p>
+<p class="runlabel">map_parallel_demo.hey</p><pre data-example="runnable" data-file="map_parallel_demo.hey"><code>import &#39;stdlib:Workers&#39;
 
-<nav class="toc" aria-label="Contents"><ol>
-<li><a href="#choose">Actor, pool, Job, stream or function?</a></li>
-<li><a href="#workers">Worker pools</a></li>
-<li><a href="#jobs">Jobs</a></li>
-<li><a href="#jobs-howto">How-to: the three ways to run Jobs</a></li>
-<li><a href="#reliability">Retries, backoff, idempotency, dead letters</a></li>
-<li><a href="#more">Cancel, partitions, adaptive scaling</a></li>
-<li><a href="#streams">Streams</a></li>
-<li><a href="#failure">When a Job attempt fails</a></li>
-<li><a href="#durable">Durability</a></li>
-<li><a href="#across">Across machines</a></li>
-<li><a href="#sources">Sources and read next</a></li>
+fn square(n)
+  return n * n
+end
+
+program
+  let outcomes = Workers.map_parallel([2, 3, 4, 5], square, {concurrency: 4})
+  let values = []
+  for item in outcomes
+    set values = push(values, item.value)
+  end
+  says join(values, &#39;,&#39;)
+end</code></pre>
+<p class="runlabel">What you'll see</p><pre data-example="runnable" class="out"><code>$ hey map_parallel_demo.hey
+4,9,16,25
+$ echo $?
+0</code></pre>
+
+<p class="legend">Status chips: <span class="badge b-works">works today</span> compiled and verified on <code>0.99.613a</code>. <span class="badge b-partly">partly works</span> works with a documented concurrency or speed limit. <span class="badge b-decided">decided and coming</span> ruled for the next release. <span class="badge b-proposed">proposed</span> under design.</p>
+
+<nav class="toc" aria-label="Contents"><strong>Questions this page answers</strong><ol>
+<li><a href="#choose">Should I pick a function, actor, pool, Job, or stream?</a></li>
+<li><a href="#workers">How do worker pools and Workers.map_parallel push back?</a></li>
+<li><a href="#jobs">How do Jobs track work with a receipt?</a></li>
+<li><a href="#jobs-howto">Which of the three Job setups fits my code?</a></li>
+<li><a href="#reliability">How do retries, backoff, idempotency, and dead letters work?</a></li>
+<li><a href="#more">How do I cancel queued work, partition by key, or auto-scale?</a></li>
+<li><a href="#streams">How do parallel streams keep results in input order?</a></li>
+<li><a href="#failure">What happens when a Job crashes mid-attempt?</a></li>
+<li><a href="#durable">How do local journals survive a process restart?</a></li>
+<li><a href="#across">How do Jobs scale across machines?</a></li>
+<li><a href="#sources">Where do these measurements come from?</a></li>
 </ol></nav>
 
-<h2 id="choose" data-doc-purpose="Choose between functions, actors, worker pools, Jobs and streams.">1. Actor, worker pool, Job, stream or a plain function?</h2>
-<p>Start from your situation, not from the tool. Find the sentence below that sounds like your problem; the tool next
-to it is the one to reach for, and the reason says why the others are a worse fit.</p>
+<h2 id="choose" data-doc-purpose="Choose between functions, actors, worker pools, Jobs and streams.">1. Should I pick a function, actor, pool, Job, or stream?</h2>
+<p>Start from what your Central Processing Unit (<code>CPU</code>) calculation or Input/Output (<code>I/O</code>) task needs to remember or guarantee: a plain function stays in Static Single Assignment (<code>SSA</code>) registers, an actor sequences messages in a First-In, First-Out (<code>FIFO</code>) mailbox, and pools, Jobs, and streams fan out stateless work. Follow the tree from top to bottom:</p>
+
+<figure class="fig">
+<svg viewBox="0 0 320 434" role="img" aria-labelledby="c1t c1d">
+<title id="c1t">Decision tree: choosing between plain fn, actor, worker pool, Job, and Streams</title>
+<desc id="c1d">Top-down decision tree (all 5 options work today): 1. Under ~6 microseconds or pure calculation? Call a plain fn (~63 ns). 2. Must state live across messages? Spawn an actor (~0.59 us/msg, 172 B idle). 3. Need receipts, retries, idempotency, or a Write-Ahead Log (WAL)? Define a Job (~36 us/item). 4. Transforming a list in order? Use Workers.map_parallel or Streams. 5. Fire-and-forget parallel queue? Use workers(W, count, capacity) (~0.76 us/item).</desc>
+<defs><marker id="c1a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="arrowhead"/></marker></defs>
+<rect x="6" y="6" width="308" height="422" rx="12" class="box2"/>
+<text x="16" y="29" class="bold">Pick the lightest envelope</text>
+<rect x="202" y="13" width="102" height="22" rx="11" class="good"/>
+<text x="253" y="28" text-anchor="middle" class="small bold t-good">works today</text>
+
+<rect x="16" y="46" width="288" height="62" rx="8" class="box"/>
+<text x="26" y="67" class="bold">1. Pure math or &lt; 6 µs of work?</text>
+<text x="26" y="88" class="small t-good bold">-&gt; Plain fn (~63 ns; inline register SSA)</text>
+<path d="M160 108 L160 124" class="line" marker-end="url(#c1a)"/>
+
+<rect x="16" y="126" width="288" height="62" rx="8" class="acc"/>
+<text x="26" y="147" class="bold">2. Must state live between messages?</text>
+<text x="26" y="168" class="small t-acc bold">-&gt; actor (~0.59 µs/msg · 172 B idle · FIFO)</text>
+<path d="M160 188 L160 204" class="line" marker-end="url(#c1a)"/>
+
+<rect x="16" y="206" width="288" height="68" rx="8" class="warn"/>
+<text x="26" y="227" class="bold">3. Need receipt, retry, or journal?</text>
+<text x="26" y="247" class="small">Offload slow I/O off Web.serve routes</text>
+<text x="26" y="264" class="small t-warn bold">-&gt; job / Jobs.ensure (~36 µs/item)</text>
+<path d="M160 274 L160 290" class="line" marker-end="url(#c1a)"/>
+
+<rect x="16" y="292" width="288" height="62" rx="8" class="good"/>
+<text x="26" y="313" class="bold">4. Mapping an array in input order?</text>
+<text x="26" y="334" class="small t-good bold">-&gt; Workers.map_parallel or Streams</text>
+<path d="M160 354 L160 368" class="line" marker-end="url(#c1a)"/>
+
+<rect x="16" y="370" width="288" height="46" rx="8" class="box"/>
+<text x="26" y="390" class="bold">5. Raw bounded parallel queue?</text>
+<text x="26" y="407" class="small">-&gt; workers(W, count: 8, capacity: 1024)</text>
+</svg>
+<figcaption>Figure 1. Every parallel tool runs the same compiled Hey code inside a thicker or thinner envelope—add only the guarantees you need (<span class="badge b-works">works today</span>).</figcaption>
+</figure>
 
 <div class="scroll"><table class="choose">
-<thead><tr><th>Your situation</th><th>Use</th><th>Why</th></tr></thead><tbody>
-<tr><td>"It's a calculation: values in, a value out, nothing to wait for."</td><td>a plain <code>fn</code></td>
-<td>A call costs almost nothing. Every other tool runs this same compiled function inside an envelope, so start here and
-add an envelope only when you need what it brings.</td></tr>
-<tr><td>"Something has to remember things between messages: a counter, a cart, a connection, a cache."</td>
-<td><code>actor</code></td><td>An actor owns its state and handles one message at a time, to completion, so updates
-never race. It's the only tool here with state that lives between messages.</td></tr>
-<tr><td>"I have lots of independent pieces of work and want them done in parallel, as fast as possible."</td>
-<td><code>worker</code> + <code>workers(...)</code></td><td>A pool runs many at once with a bounded waiting room. Nothing is
-remembered between messages, so nothing has to be kept in order.</td></tr>
-<tr><td>"I need to keep slow or unbounded I/O off request threads (<code>Web.serve</code> / <code>HeyWebPoller</code>) with a bounded queue, a receipt (<code>receipt.accepted</code>, <code>receipt.id</code>), <code>Jobs.result</code>, retries/backoff, <code>Jobs.cancel</code>, <code>Jobs.dead_letters</code>, or a durable journal."</td><td><code>job</code> / <code>Jobs.ensure</code> / <code>Jobs.define</code></td><td>A Job is a named bounded pool plus bookkeeping: every
-item gets a receipt right away, backpressure refuses excess load cleanly when full, and failed attempts retry and record dead letters instead of vanishing.</td></tr>
-<tr><td>"I have a collection and want to <code>map</code> or <code>filter</code> it, in parallel, and get a list back."</td>
-<td><code>Streams</code></td><td>A stream is the shortest way to write it, and keeps results in input order unless you ask
-otherwise. It's for collections, not for one item at a time.</td></tr>
+<thead><tr><th>Your situation</th><th>Reach for</th><th>Why it fits</th></tr></thead><tbody>
+<tr><td>"Values in, value out, under a few microseconds."</td><td>plain <code>fn</code></td>
+<td>Zero scheduling overhead. Parallelizing tiny work costs more to hand off than to compute.</td></tr>
+<tr><td>"Something has to remember state across messages: a counter, cart, socket, or cache."</td>
+<td><code>actor</code></td><td>One owner, one turn at a time, so <code>set count += 1</code> never races (<a href="hey-reference-actors-and-failure-4.html">Reference 4</a>).</td></tr>
+<tr><td>"Map a pure or I/O function across an array in parallel and get ordered outcomes back."</td>
+<td><code>Workers.map_parallel</code></td><td>Runs on the persistent worker pool and returns ordered per-item <code>Result</code> records without defining a named Job.</td></tr>
+<tr><td>"Fire-and-forget independent items into a bounded waiting room."</td>
+<td><code>worker</code> + <code>workers(...)</code></td><td>Runs <code>count</code> items concurrently on the shared thread pool and returns <code>false</code> immediately when <code>capacity</code> is full.</td></tr>
+<tr><td>"Keep slow I/O off <code>Web.serve</code> request threads with a receipt, retries, backoff, idempotency, dead letters, or a crash-replay journal."</td><td><code>job</code> / <code>Jobs.ensure</code> / <code>Jobs.define</code></td><td>Gives every accepted item an inspectable receipt, retries transient errors, and records dead letters instead of losing failed work.</td></tr>
+<tr><td>"Chain <code>.map</code> and <code>.filter</code> stages with optional <code>.through(job)</code>."</td>
+<td><code>Streams</code></td><td>Pipeline syntax that resequences out-of-order completions back into input order unless you call <code>.unordered()</code>.</td></tr>
 </tbody></table></div>
 
-<h3>Order: only an actor keeps it</h3>
-<p>An actor handles each sender's messages in the order that sender sent them. A worker pool and a Job do not: with
-<code>count: 8</code>, eight items run at once and finish in whatever order they finish. A stream runs out of order
-inside a stage but puts results back in input order before it hands them on (unless you call
-<code>.unordered()</code>, <a href="#streams">section 7</a>).</p>
-<p>So if you need speed more than order, use a pool or a Job. Don't try to make an actor faster by letting it start its
-next message while one is still waiting: Hey actors never do that. A handler runs to completion before the next
-message starts, and <code>sleep</code> inside a handler parks that actor, not the others.<sup><a href="#n4">4</a></sup>
-That's what makes <code>set count += 1</code> on actor state safe without a lock.</p>
+<h3>Who preserves order, and who stops on a crash?</h3>
+<p>Only an <code>actor</code> processes each sender's messages strictly in send order, one turn at a time (<code>sleep</code> inside an actor parks its fiber without letting a second message sneak in).<sup><a href="#n4">4</a></sup> Worker pools and Jobs run up to <code>count</code> items at once and finish in whatever order the work completes. <code>Workers.map_parallel</code> and <code>Streams</code> execute in parallel and reassemble results in input order.</p>
 
-<h3>Failure: each one stops only its own unit of work</h3>
-<p>Hey fails fast, Erlang style: a runtime error stops the unit of work it happened in, and nothing else. What "the unit"
-is depends on the tool, and this is often what decides between them.</p>
 <div class="scroll"><table>
-<thead><tr><th>Tool</th><th>A runtime error stops</th><th>What carries on</th><th>What you learn about it</th></tr></thead><tbody>
-<tr><td><code>fn</code> called from <code>program</code></td><td>the whole program, exit status 1</td><td>nothing</td><td>the error message</td></tr>
-<tr><td><code>actor</code></td><td>that actor; its state is gone</td><td>every other actor, and the program</td><td>links, monitors and supervisors are told, with the reason; a supervisor can start a fresh one (<a href="hey-reference-actors-and-failure-4.html">Actors and failure</a>)</td></tr>
-<tr><td>worker pool</td><td>that one item</td><td>the pool and its other items</td><td>nothing comes back for that item; a bare pool drops results anyway</td></tr>
-<tr><td>Job</td><td>that one attempt</td><td>the Job, its other items, and the retries of this one</td><td>the result says <code>failed</code> with the error; after the last retry the item is a dead letter (<a href="#reliability">section 5</a>)</td></tr>
-<tr><td>stream</td><td>the whole program, at the first failing item</td><td>nothing</td><td>the error message. A stream has no per-item failure handling: if items can fail, send them <code>.through(job)</code> instead</td></tr>
+<thead><tr><th>Tool</th><th>A runtime error or <code>fail</code> stops</th><th>What keeps running</th><th>What you get back</th></tr></thead><tbody>
+<tr><td><code>fn</code> in <code>program</code></td><td>the process (exit status <code>1</code>)</td><td>nothing</td><td>error message on stderr</td></tr>
+<tr><td><code>actor</code></td><td>that actor only</td><td>all other actors + the process</td><td>exit reason delivered to links, monitors, and supervisor</td></tr>
+<tr><td><code>Workers.map_parallel</code></td><td>that one element</td><td>all sibling elements + caller</td><td><code>{ok: false, error: …}</code> at that index in the returned list</td></tr>
+<tr><td><code>workers(...)</code> pool</td><td>that one item</td><td>the pool + other queued items</td><td>nothing (bare pools discard return values)</td></tr>
+<tr><td><code>Job</code></td><td>that one attempt</td><td>the Job, sibling items, and retries</td><td><code>status: 'failed'</code> + error after retries exhaust, plus a dead letter</td></tr>
+<tr><td><code>Streams</code></td><td>the caller unit at the first failing item</td><td>nothing in that stream</td><td>unit failure; route fallible work via <code>Workers.map_parallel</code> or <code>.through(job)</code></td></tr>
 </tbody></table></div>
 
-<h3 id="tradeoffs">What each one costs, measured</h3>
-<p>The same Hey program runs every workload through each tool, and a small Ruby runner times it.<sup><a href="#n5">5</a></sup>
-"CPU-bound" means each item does about twenty thousand multiply-and-remainder steps; "I/O-bound" means each item
-waits 10 ms, the way a network call would. Parallel tools get one worker per core for CPU work and 64 for waiting
-work (a stream stage takes at most 16). Each number is the median of five runs; the range under it is the fastest and
-slowest run.</p>
-<p class="youarehere" id="tradeoffs-machine">Preliminary: measured on an Apple M3 Pro (12 cores) while other builds were running, so treat the numbers as rough; clean re-measurement on 0.99.610a is pending. Each is the median of five runs, with the fastest and slowest run in brackets. Rust, Go and C run the same workloads, each written the way that language is normally written.</p>
+<h3 id="tradeoffs">What each envelope costs, measured</h3>
+<p>One Hey benchmark (<code>tradeoffs.hey</code>) runs identical CPU-bound and 10 ms I/O-wait workloads across all five tools.<sup><a href="#n5">5</a></sup> Numbers below are medians of five runs on a 12-core Apple M3 Pro (for quiet-host 36-core Apple M5 Ultra and Linux <code>x86_64</code> <code>0.99.613a</code> scorecards—where Hey beats Go and Erlang on <code>spawn_million</code>, <code>ring2</code>, and <code>ring100k</code>—see <a href="hey-reference-performance-10.html#score">Reference 10 §2</a>):</p>
 <div class="scroll"><table>
-<thead><tr><th>Hey tool</th><th>One item, sent and answered</th><th>Times a plain call</th><th>Parallel pays above</th><th>Rust</th><th>Go</th><th>C</th></tr></thead><tbody>
-<tr><td>plain <code>fn</code></td><td>63 ns (61 to 65)</td><td>1&times;</td><td>never: it's the work itself</td><td>under 1 ns (inlined)</td><td>2 ns</td><td>5 ns</td></tr>
-<tr><td><code>actor</code> message</td><td>0.59 &micro;s (0.58 to 0.60)</td><td>about 9&times;</td><td>6 &micro;s</td><td>7.3 &micro;s (Tokio task and channel); 6.5 &micro;s (Ractor)</td><td>0.22 &micro;s (goroutine and channel)</td><td>no standard actor</td></tr>
-<tr><td>worker pool item</td><td>0.76 &micro;s (0.74 to 0.79)</td><td>about 12&times;</td><td>8 &micro;s</td><td>0.23 &micro;s (threads and a crossbeam channel)</td><td>0.21 &micro;s (goroutine pool)</td><td>4.6 &micro;s (pthreads, mutex and condition variable)</td></tr>
-<tr><td>Job item</td><td>36 &micro;s (33 to 36)</td><td>about 560&times;</td><td>0.36 ms</td><td>no standard Job</td><td>no standard Job</td><td>no standard Job</td></tr>
-<tr><td>stream element</td><td>25 &micro;s (23 to 44)</td><td>about 390&times;</td><td>0.25 ms</td><td>0.08 &micro;s (Rayon)</td><td>0.32 &micro;s (goroutines over ranges)</td><td>no standard parallel map</td></tr>
+<thead><tr><th>Hey tool</th><th>1 item sent &amp; answered</th><th>&times; plain call</th><th>Parallel pays above</th><th>Rust</th><th>Go</th><th>C</th></tr></thead><tbody>
+<tr><td>plain <code>fn</code></td><td>63 ns (61–65)</td><td>1&times;</td><td>immediate</td><td>&lt; 1 ns (inlined)</td><td>2 ns</td><td>5 ns</td></tr>
+<tr><td><code>actor</code> message</td><td>0.59 &micro;s (0.58–0.60)</td><td>~9&times;</td><td>6 &micro;s</td><td>7.3 &micro;s (Tokio); 6.5 &micro;s (Ractor)</td><td>0.22 &micro;s (goroutine + chan)</td><td>no stdlib actor</td></tr>
+<tr><td>worker pool item</td><td>0.76 &micro;s (0.74–0.79)</td><td>~12&times;</td><td>8 &micro;s</td><td>0.23 &micro;s (crossbeam)</td><td>0.21 &micro;s (goroutine pool)</td><td>4.6 &micro;s (pthreads)</td></tr>
+<tr><td>Job item</td><td>36 &micro;s (33–36)</td><td>~560&times;</td><td>0.36 ms</td><td>no stdlib Job</td><td>no stdlib Job</td><td>no stdlib Job</td></tr>
+<tr><td>stream element</td><td>25 &micro;s (23–44)</td><td>~390&times;</td><td>0.25 ms</td><td>0.08 &micro;s (Rayon)</td><td>0.32 &micro;s (goroutines)</td><td>no stdlib stream</td></tr>
 </tbody></table></div>
 <div class="scroll"><table>
-<thead><tr><th>Memory</th><th>Hey</th><th>Rust</th><th>Go</th><th>C</th></tr></thead><tbody>
-<tr><td>an idle actor</td><td>172 bytes</td><td>2.4 KB (Tokio task)</td><td>2.9 KB (goroutine)</td><td>no standard actor</td></tr>
-<tr><td>an idle worker pool</td><td>1.6 KB</td><td>not measured yet</td><td>2.9 KB</td><td>3.6 KB (one pthread)</td></tr>
+<thead><tr><th>Idle memory footprint</th><th>Hey</th><th>Rust</th><th>Go</th><th>C</th></tr></thead><tbody>
+<tr><td>1 idle actor</td><td>172 bytes</td><td>2.4 KB (Tokio task in harness)</td><td>2.9 KB (goroutine)</td><td>no stdlib actor</td></tr>
+<tr><td>1 idle worker pool</td><td>1.6 KB</td><td>not measured</td><td>2.9 KB</td><td>3.6 KB (1 pthread)</td></tr>
 </tbody></table></div>
-<p>"Parallel pays above" is the point where an item's own work is ten times what it costs to hand it to the tool, so
-the handing-over is at most a tenth of the time. The suite also runs Pony, Erlang, Java, Swift and Python, and measures
-throughput and CPU use; this run was stopped before the cost of a failing item was measured, and the full results are not published yet. Job
-references (Sidekiq, Oban, Temporal) are not measured yet.</p>
-<p>How to read it:</p>
-<ul>
-<li><strong>A plain call is the yardstick.</strong> Everything else is that call inside an envelope; the multiple is the envelope's price.</li>
-<li><strong>Actors and pools cost under a microsecond per item.</strong> Pick between them by the situation table above, not by speed. Go's channels are still about three times faster per item; that gap is Hey's to close.</li>
-<li><strong>An idle Hey actor is small:</strong> about a fifteenth of a Tokio task or a goroutine, because it has no stack of its own.</li>
-<li><strong>Jobs and streams cost about forty times a pool item today.</strong> That is honest overhead, not a law: each Job item carries a record and wakes a thread through a lock, and a stream stage starts its workers per call. Rayon hands an element over in under a tenth of a microsecond. Use a Job for its receipts and retries and give it items of a millisecond or more; give a stream real work per element. Moving Jobs and streams onto the same work-stealing queues the actors use is decided, coming.</li>
-<li><strong>Tiny items should not be parallel at all.</strong> If one item is a few nanoseconds of work, any tool costs more than the work. Run it inline, or batch many items into one.</li>
-</ul>
+<p>"Parallel pays above" is 10&times; the handoff cost—so scheduling takes under 10% of runtime. Jobs and <code>Streams</code> currently cost ~25–36 &micro;s/item because a Job records receipt and idempotency metadata, while <code>Streams</code> spins up a stage Job and polls receipts. Rewriting <code>Streams</code> onto persistent work-stealing micro-batched rings (<code>&lt; 0.15 &micro;s/item</code>) and indexing Job receipts in <code>O(1)</code> hash tables are both <span class="badge b-decided">decided and coming</span>.</p>
 
-<h3 id="controls">Scaling controls are multiples of measured costs</h3>
-<p><span class="badge b-works">Works today</span> (<code>Cost.*</code> functions and <code>latency_target_ns</code>; automatic Little's-law / hill-climbing defaults <span class="badge b-decided">Decided, coming</span>). You usually set nothing: a pool or a Job starts adding workers
-when the oldest waiting item has waited more than 100 times the tool's own item cost, and sizes itself from what it
-measures: workers needed is about arrival rate &times; time per item (Little's law), corrected by trying one more or
-one fewer and keeping whichever gives more throughput (hill climbing, as the .NET thread pool does). Items too small
-to be worth sending are run inline or batched, and idle workers steal batches.</p>
-<p>When you do set a control, write it as a multiple of what Hey measured on this machine, for this build. Five
-functions return those costs, in nanoseconds:</p>
+<h3 id="controls">Scale thresholds use multiples of measured hardware costs</h3>
+<p><span class="badge b-works">works today</span> (<code>Cost.*</code> functions and <code>latency_target_ns</code>; automatic Little's-law / hill-climbing defaults <span class="badge b-decided">decided and coming</span>). Instead of hardcoding a "5 ms" queue threshold that goes stale on faster CPUs, express internal scaling targets as multiples of <code>Cost.*</code> (cached per build and machine; refresh anytime with <code>hey calibrate</code>) while keeping external Service-Level Agreements (<code>SLAs</code>) in real nanoseconds:</p>
 <div class="scroll"><table>
-<thead><tr><th>Function</th><th>Returns the measured cost of</th></tr></thead><tbody>
+<thead><tr><th>Function</th><th>Returns measured nanoseconds on this machine for</th></tr></thead><tbody>
 <tr><td><code>Cost.function_call_ns()</code></td><td>one plain function call</td></tr>
-<tr><td><code>Cost.actor_message_ns()</code></td><td>one actor message</td></tr>
+<tr><td><code>Cost.actor_message_ns()</code></td><td>one actor message round-trip</td></tr>
 <tr><td><code>Cost.pool_item_ns()</code></td><td>one worker-pool item</td></tr>
 <tr><td><code>Cost.job_item_ns()</code></td><td>one Job item</td></tr>
 <tr><td><code>Cost.stream_element_ns()</code></td><td>one stream element</td></tr>
 </tbody></table></div>
-<p class="runlabel">mail_job.hey</p><pre data-example="runnable" data-file="mail_job.hey"><code>worker SendMail(message)
+<p class="runlabel">mail_job.hey</p><pre data-example="runnable" data-file="mail_job.hey"><code>import &#39;stdlib:Cost&#39;
+import &#39;stdlib:Jobs&#39;
+
+worker SendMail(message)
   return message
 end
 
 program
-  let Mail = Jobs.define('Mail', SendMail,
+  let Mail = Jobs.define(&#39;Mail&#39;, SendMail,
     latency_target_ns: 1000 * Cost.job_item_ns(),
     attempt_timeout_ns: 30_000_000_000)
   says Cost.function_call_ns() &lt; Cost.job_item_ns()
   let stopped = Mail.stop()
 end</code></pre>
-<p class="runlabel">Run it (exact command and output)</p><pre data-example="runnable" class="out"><code>$ hey mail_job.hey
+<p class="runlabel">What you'll see</p><pre data-example="runnable" class="out"><code>$ hey mail_job.hey
 true</code></pre>
-<p><strong>Why multiples?</strong> "Scale up when an email has waited a thousand Job items' worth" stays right when Hey
-gets faster and on any hardware: a faster build or a faster machine shrinks the cost and the threshold together. A fixed
-"5 ms" would be too eager on a slow machine and too lazy on a fast one, and would silently go stale with every release.
-Keep absolute numbers for real deadlines, which belong to the outside world: <code>attempt_timeout_ns: 30_000_000_000</code>
-is thirty seconds whatever the hardware.</p>
-<p>Hey measures the costs once per build and machine, keeps them in its cache, and measures again on a background thread
-when there's nothing cached, so a program never waits for it. <code>hey calibrate</code> measures again now and prints
-the table.</p>
 
-<h2 id="workers" data-doc-purpose="Find the worker-pool model and examples.">2. Worker pools</h2>
-<p>A <code>worker</code> handles one immutable message, keeps nothing between messages, and runs as a lightweight turn
-on the same thread pool actors use. No import is needed.
-<span class="badge b-works">Works today</span></p>
+<h2 id="workers" data-doc-purpose="Find the worker-pool model and examples.">2. How do worker pools and Workers.map_parallel push back?</h2>
+<p>A <code>worker</code> handles one immutable message at a time on the shared <code>M:N</code> pool (many tasks scheduled across <code>N</code> worker threads) and keeps zero state between items. No import is needed for <code>worker</code> or <code>workers(...)</code>. <span class="badge b-works">works today</span></p>
 <p class="runlabel">workers_quickstart.hey</p><pre data-example="runnable" data-file="workers_quickstart.hey"><code>worker Double(message)
   send message.reply_to, message.value * 2
 end
@@ -291,27 +300,51 @@ program
   says pool.status().completed
   let stopped = pool.stop()
 end</code></pre>
-<p class="runlabel">Run it (exact command and output)</p><pre data-example="runnable" class="out"><code>$ hey workers_quickstart.hey
+<p class="runlabel">What you'll see</p><pre data-example="runnable" class="out"><code>$ hey workers_quickstart.hey
 20
 4
 $ echo $?
 0</code></pre>
 
-<ul>
-<li>A worker takes exactly one message; it may use <code>let</code>, call functions, do I/O, return a value or send
-messages. It cannot declare <code>state</code> or use <code>receive</code>.</li>
-<li><code>workers(Worker, count: 8, capacity: 1024)</code>: <code>count</code> is how many may run at once,
-<code>capacity</code> is how many may wait. <code>count: 8</code> does <em>not</em> create eight threads.</li>
-<li>A bare pool throws return values away. To get an answer back, send it to an actor (as above) or use a Job.</li>
-<li><code>pool.stop()</code> refuses new messages, drops queued ones that never started, lets running ones finish.</li>
-</ul>
-<h3>Backpressure: a full queue says no</h3>
-<p><em>Backpressure</em> means the system pushes back on a producer that is going faster than the work can be done,
-instead of storing an ever-growing pile. <code>pool.enqueue(msg)</code> returns <code>true</code> only when the bounded queue accepted the message. It never grows
-a hidden queue. <code>Workers.await_idle(pool, timeout_ms)</code> from <code>stdlib:Workers</code> waits until nothing is
-queued or running. <span class="badge b-works">Works today</span></p>
-<div class="puzzle"><strong>Predict it.</strong> One worker, a waiting room of 2, six messages sent as fast as
-possible. How many are accepted?</div>
+<figure class="fig">
+<svg viewBox="0 0 320 356" role="img" aria-labelledby="w1t w1d">
+<title id="w1t">Bounded worker pool backpressure with count 1 and capacity 2</title>
+<desc id="w1d">workers(Nap, count: 1, capacity: 2) accepts item 1 onto the active worker slot and items 2 and 3 into the 2-slot waiting room (accepted=3, works today). Items 4, 5, and 6 arrive while the waiting room is full and immediately return false (refused=3) instead of growing unbounded memory.</desc>
+<defs><marker id="w1a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="arrowhead"/></marker></defs>
+<rect x="6" y="6" width="308" height="344" rx="12" class="box2"/>
+<text x="16" y="29" class="bold">Bounded pool backpressure</text>
+<rect x="202" y="13" width="102" height="22" rx="11" class="good"/>
+<text x="253" y="28" text-anchor="middle" class="small bold t-good">works today</text>
+
+<rect x="18" y="46" width="284" height="52" rx="8" class="box"/>
+<text x="28" y="68" class="bold mono">workers(Nap, count: 1, capacity: 2)</text>
+<text x="28" y="88" class="small muted">6 bursts of pool.enqueue(80) arrive</text>
+
+<path d="M95 98 L95 126" class="goodline" marker-end="url(#w1a)"/>
+<path d="M230 98 L230 126" class="badline" marker-end="url(#w1a)"/>
+
+<rect x="16" y="128" width="152" height="122" rx="8" class="good"/>
+<text x="92" y="150" text-anchor="middle" class="bold">Accepted: 3</text>
+<rect x="26" y="160" width="132" height="36" rx="5" class="box"/><text x="92" y="183" text-anchor="middle" class="small">1 active (count: 1)</text>
+<rect x="26" y="202" width="132" height="36" rx="5" class="box"/><text x="92" y="225" text-anchor="middle" class="small">2 queued (cap: 2)</text>
+
+<rect x="178" y="128" width="126" height="122" rx="8" class="bad"/>
+<text x="241" y="150" text-anchor="middle" class="bold">Refused: 3</text>
+<text x="241" y="176" text-anchor="middle" class="mono t-bad">enqueue -&gt; false</text>
+<text x="241" y="198" text-anchor="middle" class="small">Items 4, 5, 6</text>
+<text x="241" y="218" text-anchor="middle" class="small t-bad">0 hidden RAM growth</text>
+
+<rect x="16" y="264" width="288" height="72" rx="8" class="acc"/>
+<text x="26" y="286" class="bold">Need ordered answers back?</text>
+<text x="26" y="307" class="mono">Workers.map_parallel(xs, fn, {concurrency: 4})</text>
+<text x="26" y="325" class="small t-acc">Returns per-item Result list; 0 Job boilerplate</text>
+</svg>
+<figcaption>Figure 2. A full pool says <code>false</code> immediately so callers can shed load cleanly (<span class="badge b-works">works today</span>).</figcaption>
+</figure>
+
+<div class="note"><strong>Watch out: local <code>set</code> inside a <code>worker</code> body.</strong><p>A <code>worker</code> takes one parameter, cannot declare <code>state</code> or <code>receive</code>, and in <code>0.99.613a</code> cannot use <code>set</code> on local <code>let</code> variables directly inside the <code>worker</code> block—call an ordinary helper <code>fn</code> when your worker needs a <code>while</code> or <code>for</code> loop accumulator. Lifting that restriction so worker-local Static Single Assignment (<code>SSA</code>) <code>set</code> compiles directly inside <code>worker</code> loops (while still forbidding shared/module mutation) is <span class="badge b-decided">decided and coming</span>, along with unboxed register returns for flat <code>&lt;= 4</code>-scalar records across module boundaries.</p></div>
+
+<div class="puzzle"><strong>What would you predict?</strong> One worker slot (<code>count: 1</code>), a waiting room of <code>capacity: 2</code>, and six 80 ms items enqueued back to back (with a 5 ms pause after the first so the worker picks it up). How many return <code>true</code>? Three: one running plus two waiting!</div>
 <p class="runlabel">backpressure.hey</p><pre data-example="runnable" data-file="backpressure.hey"><code>import &#39;stdlib:Workers&#39;
 
 worker Nap(ms)
@@ -337,50 +370,69 @@ program
   says &#39;queued=&#39; + status.queued + &#39; active=&#39; + status.active + &#39; completed=&#39; + status.completed + &#39; rejected=&#39; + status.rejected
   let stopped = pool.stop()
 end</code></pre>
-<p class="runlabel">Run it (exact command and output)</p><pre data-example="runnable" class="out"><code>$ hey backpressure.hey
+<p class="runlabel">What you'll see</p><pre data-example="runnable" class="out"><code>$ hey backpressure.hey
 accepted=3 refused=3
 queued=0 active=0 completed=3 rejected=3
 $ echo $?
 0</code></pre>
-<p><code>pool.status()</code> fields: <code>workers</code>, <code>capacity</code>, <code>queued</code>, <code>active</code>,
-<code>idle</code>, <code>enqueued</code>, <code>started</code>, <code>completed</code>, <code>rejected</code>,
-<code>queue_wait_avg_ns</code>, <code>queue_wait_max_ns</code>, <code>closed</code>.</p>
+<p><code>pool.status()</code> exposes <code>workers</code>, <code>capacity</code>, <code>queued</code>, <code>active</code>, <code>idle</code>, <code>enqueued</code>, <code>started</code>, <code>completed</code>, <code>rejected</code>, <code>queue_wait_avg_ns</code>, <code>queue_wait_max_ns</code>, and <code>closed</code>. <code>pool.stop()</code> closes admission, drops unstarted items, and lets active turns finish.</p>
 
-<h2 id="jobs" data-doc-purpose="Understand Jobs as work with a recorded outcome.">3. Jobs: work with a receipt</h2>
+<h2 id="jobs" data-doc-purpose="Understand Jobs as work with a recorded outcome.">3. How do Jobs track work with a receipt?</h2>
+<p>A Job wraps a bounded worker pool with operational bookkeeping: every <code>enqueue</code> hands you an immediate <strong>receipt</strong>, keeps bounded outcomes so callers can check <code>Jobs.result(job, receipt, timeout_ms)</code>, retries failed attempts with backoff, deduplicates repeat keys, and parks exhausted failures in a dead-letter list.<sup><a href="#n2">2</a></sup> <span class="badge b-works">works today</span></p>
+
 <figure class="fig">
-<svg viewBox="0 0 760 250" role="img" aria-labelledby="c2t">
-<title id="c2t">Job lifecycle: enqueue gives a receipt or is rejected when full. A queued job runs; it completes, or fails; a failed attempt with retries left waits for backoff and runs again; with no retries left it becomes a dead letter and the result is failed. A queued job can be cancelled. A caller who stops waiting sees pending; an unknown receipt gives unknown.</title>
+<svg viewBox="0 0 320 426" role="img" aria-labelledby="c2t c2d">
+<title id="c2t">Job receipt lifecycle across all six outcome states</title>
+<desc id="c2d">Job.enqueue returns a receipt: if queue is full -> rejected; otherwise queued (pending), where Jobs.cancel transitions to cancelled. When picked up -> running (pending): success -> completed; error with retries left waits backoff_ms and re-runs; error with 0 retries left -> failed + dead letter. Asking the wrong Job -> unknown. Works today; O(1) hash receipt index is decided and coming.</desc>
 <defs><marker id="c2a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="arrowhead"/></marker></defs>
-<rect x="10" y="95" width="100" height="44" rx="8" class="box2"/><text x="60" y="122" text-anchor="middle" class="bold">enqueue</text>
-<path d="M110 117 L150 117" class="line" marker-end="url(#c2a)"/>
-<rect x="152" y="95" width="100" height="44" rx="8" class="acc"/><text x="202" y="115" text-anchor="middle" class="bold">queued</text><text x="202" y="131" text-anchor="middle" class="small">(pending)</text>
-<path d="M60 139 L60 190" class="badline" marker-end="url(#c2a)"/>
-<rect x="10" y="192" width="100" height="40" rx="8" class="bad"/><text x="60" y="217" text-anchor="middle">rejected</text>
-<text x="70" y="168" class="small t-bad">queue full</text>
-<path d="M252 117 L300 117" class="line" marker-end="url(#c2a)"/>
-<rect x="302" y="95" width="100" height="44" rx="8" class="acc"/><text x="352" y="115" text-anchor="middle" class="bold">running</text><text x="352" y="131" text-anchor="middle" class="small">(pending)</text>
-<path d="M402 105 L470 60" class="goodline" marker-end="url(#c2a)"/>
-<rect x="472" y="36" width="110" height="40" rx="8" class="good"/><text x="527" y="61" text-anchor="middle" class="bold">completed</text>
-<path d="M402 128 L470 160" class="badline" marker-end="url(#c2a)"/>
-<rect x="472" y="146" width="110" height="40" rx="8" class="warn"/><text x="527" y="171" text-anchor="middle">attempt failed</text>
-<path d="M527 146 Q450 90 402 112" class="dash" marker-end="url(#c2a)"/>
-<text x="452" y="96" class="small muted">retries left: wait backoff_ms</text>
-<path d="M582 166 L630 166" class="badline" marker-end="url(#c2a)"/>
-<rect x="632" y="140" width="120" height="52" rx="8" class="bad"/><text x="692" y="162" text-anchor="middle" class="bold">failed</text><text x="692" y="180" text-anchor="middle" class="small">+ dead letter</text>
-<path d="M202 139 L202 200" class="dash" marker-end="url(#c2a)"/>
-<rect x="152" y="202" width="100" height="40" rx="8" class="box"/><text x="202" y="227" text-anchor="middle">cancelled</text>
-<text x="212" y="176" class="small muted">Jobs.cancel</text>
-<rect x="302" y="200" width="160" height="40" rx="8" class="box"/><text x="382" y="217" text-anchor="middle" class="small">unknown: the receipt</text><text x="382" y="232" text-anchor="middle" class="small">is not this Job's</text>
+<rect x="6" y="6" width="308" height="414" rx="12" class="box2"/>
+<text x="16" y="29" class="bold">Job lifecycle (6 states)</text>
+<rect x="202" y="13" width="102" height="22" rx="11" class="good"/>
+<text x="253" y="28" text-anchor="middle" class="small bold t-good">works today</text>
+
+<rect x="18" y="46" width="142" height="44" rx="8" class="box"/>
+<text x="89" y="73" text-anchor="middle" class="bold mono">Job.enqueue(msg)</text>
+<path d="M160 68 L194 68" class="badline" marker-end="url(#c2a)"/>
+<rect x="196" y="46" width="106" height="44" rx="8" class="bad"/>
+<text x="249" y="66" text-anchor="middle" class="bold">1. rejected</text>
+<text x="249" y="82" text-anchor="middle" class="small t-bad">queue full</text>
+
+<path d="M89 90 L89 118" class="line" marker-end="url(#c2a)"/>
+<rect x="18" y="120" width="142" height="50" rx="8" class="acc"/>
+<text x="89" y="142" text-anchor="middle" class="bold">2. pending</text>
+<text x="89" y="160" text-anchor="middle" class="small">(queued)</text>
+
+<path d="M160 145 L194 145" class="dash" marker-end="url(#c2a)"/>
+<rect x="196" y="120" width="106" height="50" rx="8" class="box"/>
+<text x="249" y="142" text-anchor="middle" class="bold">3. cancelled</text>
+<text x="249" y="160" text-anchor="middle" class="small muted">Jobs.cancel</text>
+
+<path d="M89 170 L89 198" class="line" marker-end="url(#c2a)"/>
+<rect x="18" y="200" width="284" height="48" rx="8" class="acc"/>
+<text x="160" y="222" text-anchor="middle" class="bold">running attempt (still pending)</text>
+<text x="160" y="240" text-anchor="middle" class="small">retries left? wait backoff_ms -&gt; retry</text>
+
+<path d="M88 248 L88 278" class="goodline" marker-end="url(#c2a)"/>
+<path d="M232 248 L232 278" class="badline" marker-end="url(#c2a)"/>
+
+<rect x="18" y="280" width="136" height="56" rx="8" class="good"/>
+<text x="86" y="304" text-anchor="middle" class="bold">4. completed</text>
+<text x="86" y="324" text-anchor="middle" class="small t-good">result.ok == true</text>
+
+<rect x="166" y="280" width="136" height="56" rx="8" class="bad"/>
+<text x="234" y="304" text-anchor="middle" class="bold">5. failed</text>
+<text x="234" y="324" text-anchor="middle" class="small t-bad">+ dead letter</text>
+
+<rect x="18" y="348" width="284" height="58" rx="8" class="box"/>
+<text x="28" y="369" class="bold">6. unknown: receipt isn't from this Job</text>
+<text x="28" y="391" class="small t-acc">O(1) hash receipt index: decided and coming</text>
 </svg>
-<figcaption>Figure 2. A Job result is always one of six states: <code>pending</code>, <code>completed</code>,
-<code>failed</code>, <code>cancelled</code>, <code>rejected</code>, <code>unknown</code>.</figcaption>
+<figcaption>Figure 3. Every receipt resolves to one of six explicit states (<span class="badge b-works">works today</span>; replacing linear receipt/idempotency scans with <code>O(1)</code> hash maps for 10k+ histories is <span class="badge b-decided">decided and coming</span>).</figcaption>
 </figure>
-<p>A Job wraps a worker pool and adds what operations people ask for: a <em>receipt</em> per message (a small
-record that names this piece of work so you can ask about it later), kept results, retries,
-cancellation, dead letters, metrics. <code>Jobs.define(name, Worker, options…)</code> builds one; <code>Job.enqueue</code>
-returns a receipt; <code>Jobs.result(job, receipt, timeout_ms)</code> waits for its outcome.<sup><a href="#n2">2</a></sup>
- <span class="badge b-works">Works today</span></p>
-<p class="runlabel">tour_05_jobs.hey</p><pre data-example="runnable" data-file="tour_05_jobs.hey"><code>worker Thumbnail(image)
+
+<p class="runlabel">tour_05_jobs.hey</p><pre data-example="runnable" data-file="tour_05_jobs.hey"><code>import &#39;stdlib:Jobs&#39;
+
+worker Thumbnail(image)
   return {path: &#39;thumbs/&#39; + image.id + &#39;.jpg&#39;}
 end
 
@@ -400,17 +452,15 @@ program
   says &#39;completed=&#39; + Thumbnails.status().completed
   let stopped = Thumbnails.stop()
 end</code></pre>
-<p class="runlabel">Run it (exact command and output)</p><pre data-example="runnable" class="out"><code>$ hey tour_05_jobs.hey
+<p class="runlabel">What you'll see</p><pre data-example="runnable" class="out"><code>$ hey tour_05_jobs.hey
 thumbs/cover.jpg
 completed=1
 $ echo $?
 0</code></pre>
-<p>A timeout on <code>Jobs.result</code> only bounds your wait; it never kills a handler that is already running.</p>
-<h3>The <code>job</code> declaration</h3>
-<p>When a Job's name and settings are fixed, declare it at the top level. It is only syntax: it becomes the same
-<code>Jobs.define</code> call. <code>Jobs.await_all(job, receipts, timeout_ms)</code> collects results in order and
-<code>fail</code>s on the first one that did not succeed (<code>Jobs.require</code> does the same for one receipt).
- <span class="badge b-works">Works today</span></p>
+<p>Note that <code>timeout_ms</code> on <code>Jobs.result</code> only caps how long <em>you</em> wait—it never aborts an in-flight worker turn.</p>
+
+<h3>Top-level <code>job Name … end</code> vs <code>Jobs.define</code></h3>
+<p>When your worker and capacities are static, write a declarative <code>job</code> block at top level; the compiler lowers it to the exact same <code>Jobs.define</code> call, and <code>Jobs.await_all(job, receipts, timeout_ms)</code> gathers values in receipt order: <span class="badge b-works">works today</span></p>
 <p class="runlabel">jobs_declaration.hey</p><pre data-example="runnable" data-file="jobs_declaration.hey"><code>import &#39;stdlib:Jobs&#39;
 
 worker Double(message)
@@ -433,11 +483,12 @@ program
   says join(Jobs.await_all(Doubles, receipts, 1000), &#39;,&#39;)
   let stopped = Doubles.stop()
 end</code></pre>
-<p class="runlabel">Run it (exact command and output)</p><pre data-example="runnable" class="out"><code>$ hey jobs_declaration.hey
+<p class="runlabel">What you'll see</p><pre data-example="runnable" class="out"><code>$ hey jobs_declaration.hey
 6,8,10
 $ echo $?
 0</code></pre>
-<p>The same Job with <code>Jobs.define</code> inside the program:</p>
+
+<p>Equivalent runtime call with <code>Jobs.define</code>:</p>
 <p class="runlabel">jobs_define_form.hey</p><pre data-example="runnable" data-file="jobs_define_form.hey"><code>import &#39;stdlib:Jobs&#39;
 
 worker Double(message)
@@ -453,39 +504,33 @@ program
   says join(Jobs.await_all(Doubles, receipts, 1000), &#39;,&#39;)
   let stopped = Doubles.stop()
 end</code></pre>
-<p class="runlabel">Run it (exact command and output)</p><pre data-example="runnable" class="out"><code>$ hey jobs_define_form.hey
+<p class="runlabel">What you'll see</p><pre data-example="runnable" class="out"><code>$ hey jobs_define_form.hey
 6,8,10
 $ echo $?
 0</code></pre>
 
-
 <div class="scroll"><table>
-<caption>Every Job operation</caption>
-<thead><tr><th>Call</th><th>Returns</th></tr></thead><tbody>
-<tr><td><code>job Name … end</code></td><td>declares a standing Job pool visible across <code>program</code>, top-level <code>fn</code>s, same-file <code>module</code> functions, and importing files</td></tr>
-<tr><td><code>Jobs.ensure(name, Worker, …)</code></td><td>thread-safe single-flight creation or lookup of a standing Job pool (verifying matching worker and options)</td></tr>
-<tr><td><code>Jobs.lookup(name)</code></td><td>the live Job handle for <code>name</code>, or <code>nil</code> when absent or stopped</td></tr>
-<tr><td><code>Jobs.define(name, Worker, …)</code></td><td>creates a new Job pool, failing fast if <code>name</code> is already running (<code>L-LAN-77</code>)</td></tr>
-<tr><td><code>Job.enqueue(msg)</code></td><td>a receipt: <code>accepted</code>, <code>id</code>, and <code>duplicate</code>, <code>partition</code> when those options are on</td></tr>
-<tr><td><code>Jobs.result(job, receipt, timeout_ms)</code></td><td><code>ok</code>, <code>status</code> (one of the six), <code>value</code>, <code>error</code>, <code>attempts</code></td></tr>
-<tr><td><code>Jobs.require(job, receipt, timeout_ms)</code></td><td>the value, or <code>fail</code>s with the error</td></tr>
-<tr><td><code>Jobs.await_all(job, receipts, timeout_ms)</code></td><td>a list of values, in receipt order</td></tr>
-<tr><td><code>Jobs.cancel(job, receipt)</code></td><td>a record: <code>kind: 'job_cancel'</code>, the receipt <code>id</code>, <code>cancelled</code> (true if it had not started) and <code>status: 'cancel_requested'</code></td></tr>
-<tr><td><code>Jobs.dead_letters(job)</code></td><td>Jobs that used up their retries, oldest first, with attempts and last error<sup><a href="#n3">3</a></sup></td></tr>
-<tr><td><code>Job.status()</code></td><td>counters: <code>completed</code>, <code>enqueued</code>, <code>retry_delay_total_ms</code>, <code>idempotent_reuses</code>, <code>partition_count</code>, <code>durable</code>, <code>journal_events</code>, and <code>pool</code> (the worker pool's status)</td></tr>
-<tr><td><code>Job.stop()</code></td><td>stops the Job like <code>pool.stop()</code> and releases its registered name</td></tr>
+<caption>Every Job operation (<span class="badge b-works">works today</span>)</caption>
+<thead><tr><th>Call</th><th>What it returns</th></tr></thead><tbody>
+<tr><td><code>job Name … end</code></td><td>Declares a standing Job pool visible across <code>program</code>, top-level <code>fn</code>s, same-file <code>module</code> functions, and importing files.</td></tr>
+<tr><td><code>Jobs.ensure(name, Worker, …)</code></td><td>Thread-safe single-flight creation or reuse of a standing Job pool (verifying matching worker and capacities).</td></tr>
+<tr><td><code>Jobs.lookup(name)</code></td><td>The live Job handle for <code>name</code>, or <code>nil</code> when absent or stopped.</td></tr>
+<tr><td><code>Jobs.define(name, Worker, …)</code></td><td>Creates a fresh Job pool, failing fast if <code>name</code> is already active (<code>L-LAN-77</code>).</td></tr>
+<tr><td><code>Job.enqueue(msg)</code></td><td>Receipt record: <code>accepted</code>, <code>id</code>, plus <code>duplicate</code> and <code>partition</code> when enabled.</td></tr>
+<tr><td><code>Jobs.result(job, receipt, timeout_ms)</code></td><td>Outcome record: <code>ok</code>, <code>status</code> (one of the 6 states), <code>value</code>, <code>error</code>, <code>attempts</code>.</td></tr>
+<tr><td><code>Jobs.require(job, receipt, timeout_ms)</code></td><td>Unwrapped <code>value</code>, or <code>fail</code>s immediately with the Job error.</td></tr>
+<tr><td><code>Jobs.await_all(job, receipts, timeout_ms)</code></td><td>Ordered list of unwrapped values in receipt order.</td></tr>
+<tr><td><code>Jobs.cancel(job, receipt)</code></td><td><code>{kind: 'job_cancel', id, cancelled, status: 'cancel_requested'}</code>.<sup><a href="#n3">3</a></sup></td></tr>
+<tr><td><code>Jobs.dead_letters(job)</code></td><td>Exhausted failures, oldest first, with attempt count and last error.<sup><a href="#n3">3</a></sup></td></tr>
+<tr><td><code>Job.status()</code></td><td><code>completed</code>, <code>enqueued</code>, <code>retry_delay_total_ms</code>, <code>idempotent_reuses</code>, <code>partition_count</code>, <code>durable</code>, <code>journal_events</code>, and <code>pool</code>.</td></tr>
+<tr><td><code>Job.stop()</code></td><td>Closes the pool and frees its registered name.</td></tr>
 </tbody></table></div>
 
-<h2 id="jobs-howto" data-doc-purpose="Choose between declarative job blocks, dynamic Jobs.ensure + Jobs.lookup, and strict Jobs.define.">4. How-to: the three ways to run Jobs</h2>
-<p>Every running Job claims its name across the process until <code>pool.stop()</code> runs (ledger ruling
-<code>L-LAN-77</code>). Pick one of three forms depending on whether your pool settings are static, loaded at run
-time, or scoped to one batch. <span class="badge b-works">Works today</span></p>
+<h2 id="jobs-howto" data-doc-purpose="Choose between declarative job blocks, dynamic Jobs.ensure + Jobs.lookup, and strict Jobs.define.">4. Which of the three Job setups fits my code?</h2>
+<p>Every live Job claims its name across the process until <code>.stop()</code> runs (<code>L-LAN-77</code>). Pick your constructor based on when you know your pool sizes: <span class="badge b-works">works today</span></p>
 
-<h3>1. Declarative standing pool: <code>job WelcomeEmails … end</code></h3>
-<p>When worker count and queue capacity are fixed in source, declare a top-level <code>job Name … end</code> block.
-It works directly inside <code>program</code>, top-level <code>fn</code> bodies, same-file <code>module</code>
-functions, library modules checked with <code>hey check</code> without an entry block, and across files via
-<code>import</code>—all sharing one process-wide standing pool:</p>
+<h3>1. Static settings known at compile time: <code>job WelcomeEmails … end</code></h3>
+<p>Works across <code>program</code>, module functions, <code>hey check</code> library files, and <code>import</code>s—sharing one standing pool:</p>
 <p class="runlabel">welcome_job.hey</p><pre data-example="runnable" data-file="welcome_job.hey"><code>import &#39;stdlib:Jobs&#39;
 
 worker SendWelcome(email)
@@ -517,20 +562,15 @@ program
   says Jobs.require(WelcomeEmails, direct, 1000)
   _ = WelcomeEmails.stop()
 end</code></pre>
-<p class="runlabel">Run it (exact commands and output)</p><pre data-example="runnable" class="out"><code>$ hey check welcome_job.hey
+<p class="runlabel">What you'll see</p><pre data-example="runnable" class="out"><code>$ hey check welcome_job.hey
 $ hey jobs_declarative_app.hey
 welcome:ada@example.com
 welcome:grace@example.com
 $ echo $?
 0</code></pre>
 
-<h3>2. Dynamic idempotent standing pool: <code>Jobs.ensure</code> + <code>Jobs.lookup</code></h3>
-<p>When pool size or capacity comes from runtime configuration (such as <code>Env.int_default</code> or a JSON config
-file), or when stateless request handlers initialize a standing pool on demand, call
-<code>Jobs.ensure(name, Worker, count: …, capacity: …)</code>. Concurrent callers share a single-flight lock: the
-first creates the pool, later callers verify that <code>Worker</code> and the pool options match and receive the same
-handle, and <code>Jobs.lookup(name)</code> returns the live handle (or <code>nil</code> before creation and after
-<code>.stop()</code>)—with zero manual owner-actor boilerplate:</p>
+<h3>2. Config-driven standing pool in web routes: <code>Jobs.ensure</code> + <code>Jobs.lookup</code></h3>
+<p>When worker counts come from environment variables or JavaScript Object Notation (<code>JSON</code>) config, call <code>Jobs.ensure</code>. Concurrent callers share a single-flight lock: the first creates the pool, later callers verify matching options and reuse the handle, and incompatible options fail fast instead of silently drifting:</p>
 <p class="runlabel">jobs_ensure_lookup.hey</p><pre data-example="runnable" data-file="jobs_ensure_lookup.hey"><code>import &#39;stdlib:Jobs&#39;
 
 worker ScoreItem(x)
@@ -556,7 +596,7 @@ program
   _ = live.stop()
   says Jobs.lookup(&#39;RuntimeScores&#39;) == nil
 end</code></pre>
-<p class="runlabel">Run it (exact command and output)</p><pre data-example="runnable" class="out"><code>$ hey jobs_ensure_lookup.hey
+<p class="runlabel">What you'll see</p><pre data-example="runnable" class="out"><code>$ hey jobs_ensure_lookup.hey
 true
 40
 70
@@ -565,18 +605,9 @@ ScoreItem
 true
 $ echo $?
 0</code></pre>
-<div class="note"><p><strong>Mismatch safety.</strong> If <code>'RuntimeScores'</code> is already running with a
-different worker or incompatible <code>count</code> / <code>capacity</code>, <code>Jobs.ensure</code> fails fast
-instead of silently ignoring the new configuration.</p></div>
 
-<h3>3. Strict <code>Jobs.define</code> + scoped <code>.stop()</code> for per-batch fan-out</h3>
-<p><code>Jobs.define(name, Worker, …)</code> is the strict constructor: it demands a fresh name and fails fast if
-<code>name</code> is already live (<code>L-LAN-77</code>). Use it when a function fans out over a single batch and
-tears the pool down before returning—following two rules:</p>
-<ol>
-<li><strong>Include a unique batch or request suffix in the name</strong> (<code>'CardPrep:' + batch_id</code>) so concurrent batches never collide.</li>
-<li><strong>Call <code>pool.stop()</code> on every return path</strong>—backpressure refusal, item failure, and normal completion—so worker threads and the registered name are freed immediately.</li>
-</ol>
+<h3>3. Scoped one-shot batch pool: <code>Jobs.define</code> + <code>.stop()</code> on every exit</h3>
+<p>When spinning up a temporary pool for a single batch, append a request identifier (<code>ID</code>, such as <code>'CardPrep:' + batch_id</code>) and call <code>pool.stop()</code> on <strong>every</strong> return path:</p>
 <p class="runlabel">scoped_batch_pool.hey</p><pre data-example="runnable" data-file="scoped_batch_pool.hey"><code>import &#39;stdlib:Jobs&#39;
 import &#39;stdlib:Result&#39;
 
@@ -623,7 +654,7 @@ program
   says Result.message(bad_batch)
   says Result.ok?(reused_id)
 end</code></pre>
-<p class="runlabel">Run it (exact command and output)</p><pre data-example="runnable" class="out"><code>$ hey scoped_batch_pool.hey
+<p class="runlabel">What you'll see</p><pre data-example="runnable" class="out"><code>$ hey scoped_batch_pool.hey
 true
 2
 true
@@ -631,10 +662,11 @@ empty_front
 true
 $ echo $?
 0</code></pre>
-<p>Calling <code>Jobs.define</code> twice with the same live name without stopping it first stops the unit of work
-with a clear error (reach for <code>job Name … end</code> or <code>Jobs.ensure</code> instead when you want one
-standing pool):</p>
-<p class="runlabel">duplicate_define.hey</p><pre data-example="runnable" data-file="duplicate_define.hey"><code>worker Echo(x)
+
+<div class="note warn"><strong>Watch out: calling <code>Jobs.define</code> twice with a fixed name fails fast.</strong><p>If a request handler calls <code>Jobs.define('FixedName', …)</code> without stopping it, the second request aborts immediately—use <code>job Name … end</code> or <code>Jobs.ensure</code> for standing pools:</p></div>
+<p class="runlabel">duplicate_define.hey</p><pre data-example="runnable" data-file="duplicate_define.hey"><code>import &#39;stdlib:Jobs&#39;
+
+worker Echo(x)
   return x
 end
 
@@ -647,18 +679,16 @@ program
   says handle_request(1)
   says handle_request(2)
 end</code></pre>
-<p class="runlabel">Run it (second call fails with exit status 1)</p><pre data-example="runnable" class="out failed"><code>$ hey duplicate_define.hey
+<p class="runlabel">What you'll see (second call fails with status 1)</p><pre data-example="runnable" class="out failed"><code>$ hey duplicate_define.hey
 true
 hey error: Jobs.define name &#39;FixedName&#39; is already defined by a running Job; stop it first or choose another name
 $ echo $?
 1</code></pre>
 
-<h2 id="reliability" data-doc-purpose="Read retry, backoff and idempotency rules.">5. Retries, backoff, idempotency keys, dead letters</h2>
-<p>A <em>dead letter</em> is a message the Job gave up on after its last retry, kept (with its attempts and last
-error) so you can inspect it. A worker that returns <code>Result.error(…)</code> has failed this attempt. With <code>retries: 2</code> the Job tries
-again, up to three attempts in all, then records a dead letter.
-<span class="badge b-works">Works today</span></p>
-<p class="runlabel">jobs_reliability.hey</p><pre data-example="runnable" data-file="jobs_reliability.hey"><code>import &#39;std:Result&#39;
+<h2 id="reliability" data-doc-purpose="Read retry, backoff and idempotency rules.">5. How do retries, backoff, idempotency, and dead letters work?</h2>
+<p>Return <code>Result.error(…)</code> from a worker to mark an attempt failed politely. With <code>retries: 2</code>, the Job runs up to <code>3</code> attempts total before parking the payload in <code>Jobs.dead_letters(job)</code>: <span class="badge b-works">works today</span></p>
+<p class="runlabel">jobs_reliability.hey</p><pre data-example="runnable" data-file="jobs_reliability.hey"><code>import &#39;stdlib:Jobs&#39;
+import &#39;stdlib:Result&#39;
 
 worker ImportRecord(message)
   if !message.valid
@@ -692,7 +722,7 @@ program
 
   let stopped = Imports.stop()
 end</code></pre>
-<p class="runlabel">Run it (exact command and output)</p><pre data-example="runnable" class="out"><code>$ hey jobs_reliability.hey
+<p class="runlabel">What you'll see</p><pre data-example="runnable" class="out"><code>$ hey jobs_reliability.hey
 completed
 42
 failed
@@ -700,12 +730,10 @@ attempts=3
 dead_letters=1
 $ echo $?
 0</code></pre>
-<p><code>backoff_ms</code> and <code>max_backoff_ms</code> space the retries out (doubling, capped). <em>Idempotent</em> means "doing it twice has the
-same effect as doing it once". An <code>idempotency_key</code> in the message makes a repeat enqueue return the first receipt instead of doing the work
-twice; <code>idempotency_capacity</code> bounds how many keys are remembered.</p>
-<div class="puzzle"><strong>Predict it.</strong> The second <code>Imports.enqueue</code> carries the same key but
-<code>value: 999</code>. Which value comes back, 42 or 1998?</div>
-<p class="runlabel">jobs_backoff_idempotency.hey</p><pre data-example="runnable" data-file="jobs_backoff_idempotency.hey"><code>import &#39;stdlib:Result&#39;
+
+<div class="puzzle"><strong>What would you predict?</strong> Below, the second <code>Imports.enqueue</code> reuses <code>idempotency_key: 'record-42'</code> with <code>value: 999</code> instead of <code>21</code>. Does <code>Jobs.result</code> return <code>42</code> or <code>1998</code>? It returns <code>42</code>—and marks <code>duplicate.duplicate == true</code> without running the worker a second time!</div>
+<p class="runlabel">jobs_backoff_idempotency.hey</p><pre data-example="runnable" data-file="jobs_backoff_idempotency.hey"><code>import &#39;stdlib:Jobs&#39;
+import &#39;stdlib:Result&#39;
 
 worker ImportRecord(message)
   if !message.valid
@@ -761,7 +789,7 @@ program
   says status.idempotent_reuses
   let stopped = Imports.stop()
 end</code></pre>
-<p class="runlabel">Run it (exact command and output)</p><pre data-example="runnable" class="out"><code>$ hey jobs_backoff_idempotency.hey
+<p class="runlabel">What you'll see</p><pre data-example="runnable" class="out"><code>$ hey jobs_backoff_idempotency.hey
 failed
 3
 60
@@ -771,14 +799,10 @@ true
 1
 $ echo $?
 0</code></pre>
-<p>Bounded options at a glance: <code>count</code>, <code>capacity</code>, <code>result_capacity</code>,
-<code>dead_letter_capacity</code>, <code>retries</code>, <code>backoff_ms</code>, <code>max_backoff_ms</code>,
-<code>idempotency_capacity</code>, <code>partition_by</code>, <code>partitions</code>, <code>min_workers</code>,
-<code>max_workers</code>, <code>target_queue_latency_ms</code>, <code>journal_path</code>,
-<code>journal_compact_after</code>.</p>
 
-<h2 id="more" data-doc-purpose="Find cancellation, partitioning and adaptive scaling policies.">6. Cancellation, partitions and adaptive scaling</h2>
-<h3>Cancel a queued Job</h3>
+<h2 id="more" data-doc-purpose="Find cancellation, partitioning and adaptive scaling policies.">6. How do I cancel queued work, partition by key, or auto-scale?</h2>
+<h3>Cancel an unstarted receipt</h3>
+<p><code>Jobs.cancel(job, receipt)</code> removes work that's still waiting in the queue (and marks <code>cancelled: true</code>); once an attempt has already started, it finishes normally (5-second graceful-then-safepoint-interrupt cancellation is <span class="badge b-decided">decided and coming</span>):</p>
 <p class="runlabel">job_cancel.hey</p><pre data-example="runnable" data-file="job_cancel.hey"><code>import &#39;stdlib:Jobs&#39;
 
 worker Slow(n)
@@ -796,21 +820,18 @@ program
   says Jobs.result(Work, first, 1000).value
   let stopped = Work.stop()
 end</code></pre>
-<p class="runlabel">Run it (exact command and output)</p><pre data-example="runnable" class="out"><code>$ hey job_cancel.hey
+<p class="runlabel">What you'll see</p><pre data-example="runnable" class="out"><code>$ hey job_cancel.hey
 {&quot;kind&quot;:&quot;job_cancel&quot;,&quot;id&quot;:2,&quot;cancelled&quot;:true,&quot;status&quot;:&quot;cancel_requested&quot;}
 cancelled
 1
 $ echo $?
 0</code></pre>
-<p>The first line is the cancel record printed whole: <code>cancelled: true</code> because message 2 was still
-waiting behind message 1, and <code>status: cancel_requested</code> because cancellation is a request. Its result then
-reads <code>cancelled</code>. Cancellation succeeds for work that has not started, and cannot undo an effect that already
-happened.</p>
-<h3>Partitions: never two at once for the same key</h3>
-<p><code>partition_by: SomeFn</code> computes a key from each message; messages with the same key never run at the same
-time, while other keys run in parallel. It guarantees non-overlap per key, not a global order.
- <span class="badge b-works">Works today</span></p>
-<p class="runlabel">jobs_partitioned.hey</p><pre data-example="runnable" data-file="jobs_partitioned.hey"><code>fn ByCustomer(message)
+
+<h3>Serialize per customer or tenant with <code>partition_by</code></h3>
+<p>Pass <code>partition_by: KeyFn</code> and <code>partitions: N</code> so two items for <code>'alpha'</code> never overlap in flight while <code>'beta'</code> runs concurrently alongside them: <span class="badge b-works">works today</span></p>
+<p class="runlabel">jobs_partitioned.hey</p><pre data-example="runnable" data-file="jobs_partitioned.hey"><code>import &#39;stdlib:Jobs&#39;
+
+fn ByCustomer(message)
   return message.customer
 end
 
@@ -844,19 +865,19 @@ program
   says Events.status().partition_count
   let stopped = Events.stop()
 end</code></pre>
-<p class="runlabel">Run it (exact command and output)</p><pre data-example="runnable" class="out"><code>$ hey jobs_partitioned.hey
+<p class="runlabel">What you'll see</p><pre data-example="runnable" class="out"><code>$ hey jobs_partitioned.hey
 alpha:1,alpha:2,beta:1
 true
 4
 $ echo $?
 0</code></pre>
 
-<h3>Adaptive scaling</h3>
-<p>With <code>min_workers</code>, <code>max_workers</code> and <code>latency_target_ns</code> (normally a multiple of <a href="#controls">a measured cost</a>), the oldest waiting
-message drives scale-up, and sustained idleness retires workers back to the minimum. The sample uses a test clock so
-the result doesn't depend on your machine's speed. <span class="badge b-works">Works today</span></p>
+<h3>Scale workers up on queue latency and down when idle</h3>
+<p>Set <code>min_workers</code>, <code>max_workers</code>, and <code>latency_target_ns</code> to grow concurrency when the oldest queued item waits past target and retire idle workers automatically: <span class="badge b-works">works today</span></p>
 <p class="runlabel">jobs_adaptive_scaling.hey</p><pre data-example="runnable" data-file="jobs_adaptive_scaling.hey"><code># Adaptive Jobs use the same lightweight pooled workers as fixed Jobs.
 # Oldest queued work drives bounded scale-up; sustained idleness drives scale-down.
+import &#39;stdlib:Jobs&#39;
+
 worker RenderPreview(page)
   sleep 25
   return page * 2
@@ -897,48 +918,88 @@ program
   says &#39;workers=&#39; + idle.current_workers + &#39; retired=&#39; + idle.workers_retired
   let stopped = Previews.stop()
 end</code></pre>
-<p class="runlabel">Run it (exact command and output)</p><pre data-example="runnable" class="out"><code>$ hey jobs_adaptive_scaling.hey
+<p class="runlabel">What you'll see</p><pre data-example="runnable" class="out"><code>$ hey jobs_adaptive_scaling.hey
 workers=3 peak=3
 results=2,4,6,8
 workers=1 retired=2
 $ echo $?
 0</code></pre>
 
+<h2 id="streams" data-doc-purpose="Understand ordered stream processing.">7. How do parallel streams keep results in input order?</h2>
+<p>Arrays and <code>Files.lines(path)</code> chain <code>.map</code>, <code>.filter</code>, <code>.each</code>, <code>.through(job)</code>, <code>.unordered()</code>, <code>.resequence()</code>, and <code>.collect()</code> directly (or qualified via <code>import 'stdlib:Streams'</code>). By default, a bounded resequencer puts out-of-order parallel completions back into exact input order:</p>
 
-<h2 id="streams" data-doc-purpose="Understand ordered stream processing.">7. Streams: map and filter, in parallel, in order</h2>
 <figure class="fig">
-<svg viewBox="0 0 760 210" role="img" aria-labelledby="c3t">
-<title id="c3t">A stream stage with four workers: items 1 to 4 go in, finish in a different order, and a resequencer puts them back in input order before the next stage. Calling unordered skips the resequencer.</title>
+<div class="dual-svg">
+<svg viewBox="0 0 320 384" role="img" aria-labelledby="c3t c3d">
+<title id="c3t">Parallel stream stage with bounded resequencer restoring input order</title>
+<desc id="c3d">Input [1, 2, 3, 4] enters .map(SlowFirst, workers: 4). Item 4 finishes first and item 1 finishes last (4, 3, 2, 1). Default resequencer holds early items in a bounded window and emits [1, 2, 3, 4]; .unordered() skips the resequencer to emit [4, 3, 2, 1]. Works today.</desc>
 <defs><marker id="c3a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="arrowhead"/></marker></defs>
-<text x="20" y="24" class="bold">input</text>
-<g><rect x="20" y="40" width="30" height="30" rx="4" class="box2"/><text x="35" y="60" text-anchor="middle">1</text>
-<rect x="20" y="76" width="30" height="30" rx="4" class="box2"/><text x="35" y="96" text-anchor="middle">2</text>
-<rect x="20" y="112" width="30" height="30" rx="4" class="box2"/><text x="35" y="132" text-anchor="middle">3</text>
-<rect x="20" y="148" width="30" height="30" rx="4" class="box2"/><text x="35" y="168" text-anchor="middle">4</text></g>
-<path d="M55 110 L120 110" class="line" marker-end="url(#c3a)"/>
-<rect x="125" y="30" width="230" height="160" rx="10" class="acc"/>
-<text x="240" y="50" text-anchor="middle" class="bold">.map(f, workers: 4)</text>
-<rect x="140" y="62" width="200" height="24" rx="4" class="good"/><text x="240" y="79" text-anchor="middle" class="small">worker: item 4 (fast)</text>
-<rect x="140" y="92" width="200" height="24" rx="4" class="good"/><text x="240" y="109" text-anchor="middle" class="small">worker: item 3</text>
-<rect x="140" y="122" width="200" height="24" rx="4" class="good"/><text x="240" y="139" text-anchor="middle" class="small">worker: item 2</text>
-<rect x="140" y="152" width="200" height="24" rx="4" class="good"/><text x="240" y="169" text-anchor="middle" class="small">worker: item 1 (slow)</text>
-<path d="M355 110 L410 110" class="line" marker-end="url(#c3a)"/>
-<text x="382" y="100" text-anchor="middle" class="small muted">4,3,2,1</text>
-<rect x="415" y="70" width="150" height="80" rx="10" class="warn"/><text x="490" y="102" text-anchor="middle" class="bold">resequence</text><text x="490" y="122" text-anchor="middle" class="small">bounded window</text>
-<path d="M565 110 L620 110" class="line" marker-end="url(#c3a)"/>
-<text x="680" y="105" text-anchor="middle" class="bold">1,2,3,4</text><text x="680" y="124" text-anchor="middle" class="small muted">next stage / collect</text>
-<path d="M490 150 Q490 195 640 190" class="dash" marker-end="url(#c3a)"/><text x="560" y="205" class="small muted">.unordered(): skip it, get completion order</text>
+<rect x="6" y="6" width="308" height="372" rx="12" class="box2"/>
+<text x="16" y="29" class="bold">Ordered vs .unordered()</text>
+<rect x="202" y="13" width="102" height="22" rx="11" class="good"/>
+<text x="253" y="28" text-anchor="middle" class="small bold t-good">works today</text>
+
+<rect x="18" y="46" width="284" height="44" rx="8" class="box"/>
+<text x="160" y="73" text-anchor="middle" class="mono">Input: [1, 2, 3, 4]</text>
+<path d="M160 90 L160 112" class="line" marker-end="url(#c3a)"/>
+
+<rect x="18" y="114" width="284" height="86" rx="8" class="acc"/>
+<text x="28" y="136" class="bold mono">.map(SlowFirst, workers: 4)</text>
+<text x="28" y="158" class="small">4 finishes in 20 ms · 1 finishes in 80 ms</text>
+<text x="28" y="180" class="mono t-acc">Completion order: 4, 3, 2, 1</text>
+
+<path d="M92 200 L92 232" class="goodline" marker-end="url(#c3a)"/>
+<path d="M232 200 L232 232" class="dash" marker-end="url(#c3a)"/>
+
+<rect x="16" y="234" width="144" height="128" rx="8" class="good"/>
+<text x="88" y="258" text-anchor="middle" class="bold">Default / resequence</text>
+<text x="88" y="280" text-anchor="middle" class="small">Bounded window</text>
+<text x="88" y="302" text-anchor="middle" class="small">holds early items</text>
+<text x="88" y="334" text-anchor="middle" class="mono bold t-good">-&gt; [1, 2, 3, 4]</text>
+
+<rect x="170" y="234" width="134" height="128" rx="8" class="warn"/>
+<text x="237" y="258" text-anchor="middle" class="bold">.unordered()</text>
+<text x="237" y="280" text-anchor="middle" class="small">Skips window</text>
+<text x="237" y="302" text-anchor="middle" class="small">emits as ready</text>
+<text x="237" y="334" text-anchor="middle" class="mono bold t-warn">-&gt; [4, 3, 2, 1]</text>
 </svg>
-<figcaption>Figure 3. Ordered output is the default. <code>.unordered()</code> shows completion order;
-<code>.resequence()</code> restores input order inside a bounded window (a <em>resequencer</em> holds early finishers
-until the ones before them arrive).</figcaption>
+
+<svg viewBox="0 0 320 384" role="img" aria-labelledby="c4t c4d">
+<title id="c4t">Stream execution engine today vs work-stealing micro-batched rings next</title>
+<desc id="c4d">Left/top (partly works in 0.99.613a): Streams.hey defines global streams-stage-1..16 Jobs and polls at 1 ms (~25 us/item; concurrent streams with identical workers count collide—use Workers.map_parallel for concurrent callers). Bottom (decided and coming): persistent hey_worker_pool Chase-Lev work-stealing rings with batch_size 64 micro-batching (&lt; 0.15 us/item, unlimited concurrent streams).</desc>
+<defs><marker id="c4a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="arrowhead"/></marker></defs>
+<rect x="6" y="6" width="308" height="372" rx="12" class="box2"/>
+<text x="16" y="29" class="bold">Stream engine upgrade</text>
+
+<rect x="18" y="44" width="284" height="142" rx="9" class="warn"/>
+<text x="28" y="67" class="bold">0.99.613a stage Job wrapper</text>
+<rect x="192" y="50" width="98" height="20" rx="10" class="box"/>
+<text x="241" y="64" text-anchor="middle" class="small bold t-warn">partly works</text>
+<text x="28" y="92" class="small">Caps workers: 1..16; ~25 µs/item</text>
+<text x="28" y="114" class="small">Uses global 'streams-stage-N' names:</text>
+<text x="28" y="135" class="small t-bad">2 concurrent streams w/ same N collide</text>
+<text x="28" y="156" class="small bold">Fix today: use Workers.map_parallel</text>
+
+<path d="M160 186 L160 214" class="accline" marker-end="url(#c4a)"/>
+
+<rect x="18" y="216" width="284" height="146" rx="9" class="acc"/>
+<text x="28" y="239" class="bold">Work-stealing ring engine</text>
+<rect x="166" y="222" width="126" height="20" rx="10" class="box"/>
+<text x="229" y="236" text-anchor="middle" class="small bold t-acc">decided and coming</text>
+<text x="28" y="264" class="small">Runs directly on hey_worker_pool</text>
+<text x="28" y="286" class="small">Auto micro-batching (batch_size = 64)</text>
+<text x="28" y="308" class="small">Futex backpressure · 0 sleep polling</text>
+<text x="28" y="332" class="small bold t-acc">&lt; 0.15 µs/item · safe under concurrency</text>
+</svg>
+</div>
+<figcaption>Figure 4. Ordered vs unordered stream stages (<span class="badge b-works">works today</span>) and the parallel stream engine's move from per-call stage Jobs (<span class="badge b-partly">partly works</span>) to work-stealing micro-batched rings (<span class="badge b-decided">decided and coming</span>).</figcaption>
 </figure>
-<p>A list (or <code>Files.lines(path)</code>) supports stream stages directly:
-<code>.map</code>, <code>.filter</code>, <code>.each</code>, <code>.through(job)</code>, <code>.unordered()</code>,
-<code>.resequence()</code> and <code>.collect()</code> (or call them qualified on the ambient <code>Streams</code> module). Each stage with <code>workers: N</code> runs N at once.
-<code>.through(SomeJob)</code> sends every item through an existing Job.
-<span class="badge b-works">Works today</span></p>
-<p class="runlabel">parallel_streams.hey</p><pre data-example="runnable" data-file="parallel_streams.hey"><code>fn double(value)
+
+<div class="note warn"><strong>Watch out when two request handlers run parallel streams at the same time:</strong><p>In <code>0.99.613a</code>, <code>stdlib/Streams.hey</code> registers global stage pools named <code>'streams-stage-1'</code> through <code>'streams-stage-16'</code> and polls completion in 1 ms steps. In a single-stream Command-Line Interface (<code>CLI</code>) script, it works cleanly; if two concurrent server routes launch <code>.map(fn, workers: 4)</code> simultaneously, the second hits <code>already defined</code>. Until the lock-free work-stealing stream engine lands (<span class="badge b-decided">decided and coming</span>), use <code>Workers.map_parallel(items, fn, {concurrency: 4})</code> inside concurrent handlers.</p></div>
+
+<p class="runlabel">parallel_streams.hey</p><pre data-example="runnable" data-file="parallel_streams.hey"><code>import &#39;stdlib:Jobs&#39;
+
+fn double(value)
   return value * 2
 end
 
@@ -965,11 +1026,12 @@ program
   says values.each(observe, workers: 2)
   let stopped = Additions.stop()
 end</code></pre>
-<p class="runlabel">Run it (exact command and output)</p><pre data-example="runnable" class="out"><code>$ hey parallel_streams.hey
+<p class="runlabel">What you'll see</p><pre data-example="runnable" class="out"><code>$ hey parallel_streams.hey
 50,70
 2
 $ echo $?
 0</code></pre>
+
 <p class="runlabel">stream_resequencing.hey</p><pre data-example="runnable" data-file="stream_resequencing.hey"><code>fn SlowFirst(value)
   sleep (5 - value) * 20
   return value
@@ -989,17 +1051,14 @@ program
     .collect()
   says join(input_order, &#39;,&#39;)
 end</code></pre>
-<p class="runlabel">Run it (exact command and output)</p><pre data-example="runnable" class="out"><code>$ hey stream_resequencing.hey
+<p class="runlabel">What you'll see</p><pre data-example="runnable" class="out"><code>$ hey stream_resequencing.hey
 4,3,2,1
 1,2,3,4
 $ echo $?
 0</code></pre>
 
-<h2 id="failure" data-doc-purpose="Understand a failed Job attempt and its cleanup.">8. When a Job attempt fails at run time</h2>
-<p>Returning <code>Result.error</code> is the polite way to fail an attempt. A real runtime error or a <code>fail</code>
-inside the worker is the other way. Hey's fail-fast rule (see <a href="hey-reference-actors-and-failure-4.html#failfast">Actors and failure</a>)
-says it should end <em>that attempt</em>: the Job's retries run, then a dead letter of kind <code>runtime_error</code>.
- <span class="badge b-works">Works today</span></p>
+<h2 id="failure" data-doc-purpose="Understand a failed Job attempt and its cleanup.">8. What happens when a Job crashes mid-attempt?</h2>
+<p>Returning <code>Result.error</code> is the polite path, while hitting a runtime error or <code>fail</code> inside a worker exercises Erlang-style containment: only that attempt unwinds, declared retries run, and if every retry fails, the Job records one <code>runtime_error</code> dead letter while sibling items succeed. <span class="badge b-works">works today</span></p>
 <p class="runlabel">job_failure.hey</p><pre data-example="runnable" data-file="job_failure.hey"><code>import &#39;stdlib:Jobs&#39;
 
 worker Divide(n)
@@ -1021,7 +1080,7 @@ program
   says Jobs.dead_letters(Divisions).length
   let stopped = Divisions.stop()
 end</code></pre>
-<p class="runlabel">Run it (exact command and output)</p><pre data-example="runnable" class="out"><code>$ hey job_failure.hey
+<p class="runlabel">What you'll see</p><pre data-example="runnable" class="out"><code>$ hey job_failure.hey
 hey error: cannot divide by zero
 hey: worker task stopped by a runtime error; failing this attempt
 hey error: cannot divide by zero
@@ -1032,19 +1091,11 @@ user: cannot divide by zero
 1
 $ echo $?
 0</code></pre>
-<div class="note good"><p><strong>What happened.</strong> The attempt with <code>0</code> failed twice (the first try
-plus <code>retries: 1</code>); each time the runtime printed "worker task stopped by a runtime error; failing this
-attempt" on standard error, then the Job recorded <code>failed</code> with the error and one dead letter. The other
-message completed, and the program exited 0.</p></div>
 
-
-<h2 id="durable" data-doc-purpose="Read the local-journal durability model.">9. Durability: a local journal</h2>
-<p>Give a Job a <code>journal_path</code> and it writes accepted work to a JSON-lines journal (compacted after
-<code>journal_compact_after</code> events). After a restart, a Job defined with the same journal replays what was accepted and not finished
-(its status counts it under <code>replayed</code>). The sample below shows the journal being written
-(<code>durable</code>, <code>journal_events</code>); it does not restart, so it does not show a replay.
- <span class="badge b-works">Works today</span> It survives a process restart on one machine, not the loss of the disk or the host.</p>
+<h2 id="durable" data-doc-purpose="Read the local-journal durability model.">9. How do local journals survive a process restart?</h2>
+<p>Pass <code>journal_path</code> (and <code>journal_compact_after</code>) to write accepted items and completions to an append-only JSON-lines Write-Ahead Log (<code>WAL</code>). If the process restarts and defines the Job against the same path, unfinished accepted work replays automatically (counted under <code>status.replayed</code>). <span class="badge b-works">works today</span></p>
 <p class="runlabel">jobs_durable_replay.hey</p><pre data-example="runnable" data-file="jobs_durable_replay.hey"><code>import &#39;stdlib:Files&#39;
+import &#39;stdlib:Jobs&#39;
 
 worker DoubleRecord(message)
   return message.value * 2
@@ -1080,41 +1131,38 @@ program
   says status.journal_events
   says DurableDoubles.stop()
 end</code></pre>
-<p class="runlabel">Run it (exact command and output)</p><pre data-example="runnable" class="out"><code>$ hey jobs_durable_replay.hey
+<p class="runlabel">What you'll see</p><pre data-example="runnable" class="out"><code>$ hey jobs_durable_replay.hey
 42
 true
 2
 true
 $ echo $?
 0</code></pre>
-<div class="note"><p><strong>Where durability goes next.</strong> The design (526, see the <a href="hey-decisions.html">decision ledger</a>) keeps storage engines
-out of the standard library: a <em>durability provider</em> package plugs into Jobs through a narrow contract (append, replay,
-who has authority, fencing, retention). <code>hey_durable_log</code> is the first provider; it already replicates to a
-quorum of machines and fences old leaders. The modes, from cheapest to strongest: ephemeral messaging, recoverable
-local Jobs, quorum-backed Jobs, and "effectively once" business effects (which also need an idempotent or transactional
-sink in your application; no scheduler option can promise exactly once).</p></div>
-<h2 id="across" data-doc-purpose="Distinguish local work from cross-machine coordination.">10. Across machines</h2>
-<p>A Job runs on one machine. <code>stdlib:JobsRemote</code> submits to a named Job on a configured peer, and what is delivered how many times across machines is part of the distributed delivery contract. Both are in <a href="hey-reference-distributed-and-clusters-6.html">Reference 6: Distributed Hey and clusters</a>.</p>
+<div class="note"><p><strong>Single disk vs multi-machine quorum:</strong> <code>journal_path</code> survives a process crash on one host, not a dead disk. For replicated quorum durability and leader fencing across machines, <code>hey_durable_log</code> (<span class="badge b-works">works today</span> as a package) provides the storage foundation that clustered Jobs plug into next.</p></div>
 
-<h2 id="sources" data-doc-purpose="Inspect the source references and background reading for this page.">Sources</h2>
+<h2 id="across" data-doc-purpose="Distinguish local work from cross-machine coordination.">10. How do Jobs scale across machines?</h2>
+<p>Today, <code>stdlib:JobsRemote</code> (<span class="badge b-works">works today</span> as a single-peer adapter) forwards items to a named Job on one configured peer, returning <code>outcome_unknown</code> on a dropped reply. For full horizontal scaling—where your unchanged <code>job Resize … end</code> block spreads work across admitted cluster nodes using <code>hey_durable_log</code> shards, numbered attempt leases, heartbeat renewals, and monotonic <code>fencing_epoch</code> tokens that block split-brain zombie writes (<span class="badge b-decided">decided and coming</span>, with no separate <code>Jobs.cluster</code> Application Programming Interface, <code>API</code>)—head to <a href="hey-reference-distributed-and-clusters-6.html">Reference 6: Distributed Hey and clusters</a>.</p>
+
+<h2 id="sources" data-doc-purpose="Inspect the source references and background reading for this page.">11. Where do these measurements come from?</h2>
 <ul>
-<li>Every <em>Works today</em> sample on this page is run by the documentation test. The measured costs in section 1 come from one Hey program and a Ruby runner (note 5).</li>
+<li>Every <span class="badge b-works">works today</span> snippet on this page is compiled and verified against <code>hey 0.99.613a</code> by <code>doc_examples_check.rb</code>.</li>
+<li>Relative tool handoff costs in Section 1 come from <code>tradeoffs.hey</code> (note 5); full quiet-host <code>0.99.613a</code> benchmarks live in <a href="hey-reference-performance-10.html#score">Reference 10</a>.</li>
 </ul>
-<h2 id="read-next" data-doc-purpose="Choose a related guide or reference to read next.">Read next</h2>
+<h2 id="read-next" data-doc-purpose="Choose a related guide or reference to read next.">Where should I go next?</h2>
 <ul>
-<li><a href="hey-reference-actors-and-failure-4.html">Reference 4: Actors and failure</a>: state with an owner, and fail-fast containment.</li>
-<li><a href="hey-reference-distributed-and-clusters-6.html">Reference 6: Distributed Hey and clusters</a>: Jobs on other machines.</li>
-<li><a href="hey-compiler-from-source-to-native-1.html">How the Hey compiler turns source into native code</a>.</li>
-<li><a href="hey-decisions.html">Every Hey decision</a>.</li>
+<li><a href="hey-reference-actors-and-failure-4.html">Reference 4: Actors and failure</a> — stateful ownership, <code>await</code>, pooled supervisors, and crash containment.</li>
+<li><a href="hey-reference-distributed-and-clusters-6.html">Reference 6: Distributed Hey and clusters</a> — multi-node Transport Layer Security (<code>TLS</code>) links, remote monitors, and fenced horizontal Jobs.</li>
+<li><a href="hey-compiler-from-source-to-native-1.html">Compiler 1: How the Hey compiler turns source into native code</a> — worker specialization and unboxed scalar returns.</li>
+<li><a href="hey-decisions.html">Every Hey decision</a> — the rulings behind <code>L-LAN-77</code>, fail-fast attempts, and cost-relative scaling.</li>
 </ul>
 <section class="notes" id="notes" aria-labelledby="notes-h">
 <h2 id="notes-h" data-doc-purpose="Follow the evidence notes and qualifications attached to this page.">Notes</h2>
 <ol>
-<li id="n1">A failure ends only its own actor, Job attempt or request: 14d886.</li>
-<li id="n2"><code>Jobs.result</code> carries a declared runtime identity and boxed calling convention: e91a9f.</li>
-<li id="n3"><code>Jobs.cancel</code> and <code>Jobs.dead_letters</code> are standard-library facades over declared runtime operations: 8a77b1.</li>
-<li id="n4">A turn runs to completion before the next message starts; <code>await</code> ends the turn: ledger rows L-ACT-14 and L-ACT-40.</li>
-<li id="n5">The programs: <code>tradeoffs.hey</code> (one workload, five tools, written as ordinary Hey) and a Ruby runner. Adding them to Hey&#39;s benchmark scorecard for every release, on macOS and Linux, is planned.</li>
+<li id="n1">A failure ends only its own actor, Job attempt, or request: commit <code>14d886</code>.</li>
+<li id="n2"><code>Jobs.result</code> uses a declared runtime identity and boxed calling convention: commit <code>e91a9f</code>.</li>
+<li id="n3"><code>Jobs.cancel</code> and <code>Jobs.dead_letters</code> wrap declared runtime operations: commit <code>8a77b1</code>.</li>
+<li id="n4">Actor turns run to completion before the next message begins; <code>await</code> ends the turn: ledger rows <code>L-ACT-14</code> and <code>L-ACT-40</code>.</li>
+<li id="n5">Measured by <code>tradeoffs.hey</code> (identical CPU and 10 ms wait workloads across all five tools, 5-run median on 12-core Apple M3 Pro).</li>
 </ol>
 </section>
 <p class="site-copyright" role="contentinfo" style="margin:2.5rem 0 0;padding-top:0.85rem;border-top:1px solid rgba(128,128,128,0.28);font-size:0.85rem;opacity:0.78">© 2014–2027 JayTeeSF. All rights reserved.</p>

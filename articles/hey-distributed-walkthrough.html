@@ -2,141 +2,106 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="article-date" content="2026-08">
-<meta name="hey-docs-group" content="history">
+<meta name="article-date" content="2026-12">
+<meta name="hey-docs-group" content="concurrency">
 <meta name="hey-docs-title" content="Run distributed Hey">
-<meta name="hey-docs-purpose" content="Read the earlier remote-call and TLS walkthrough with its original scope.">
+<meta name="hey-docs-purpose" content="Run compiled multi-node Hey demos over TCP and TLS, test stale-incarnation refusal, and see how Wire v2, lease fencing, and node drain complete the cluster.">
 <meta name="hey-docs-rank" content="23">
 <meta name="article-bucket" content="articles">
 <meta name="article-index-rank" content="31">
-<meta name="article-index-desc" content="A hands-on walkthrough: build the demos, remote calls over TCP and TLS, a second machine, a restarted node refusing stale messages, and what is still to come.">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="Distributed Hey by hand: build the demos, make a remote call over TCP and TLS, move a node to a second machine, watch a restarted node refuse stale messages, and see which pieces are still to come.">
-<meta name="article-desc" content="Run Distributed Hey on one machine or two: compiled demos over TCP and TLS, Remote.call, stale-incarnation rejection, and the decided goal of Jobs that use an added machine without code changes.">
+<meta name="article-index-desc" content="Hands-on distributed Hey walkthrough: compile two native nodes, run Remote.call over TCP and TLS, watch restarted incarnations refuse stale mail, and see how fenced horizontal Jobs and graceful drain work.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="Run Distributed Hey step by step on 0.99.613a: compile native binaries, exchange structured replies over TCP and TLS, test stale-incarnation rejection on restart, and inspect the Wire v2, lease-fenced Jobs, and graceful drain diagrams.">
+<meta name="article-desc" content="Build and run two compiled Hey nodes over TCP and TLS in under a minute, break a peer on purpose to watch stale-incarnation refusal, and trace how Wire v2, fenced Job leases, and node drain turn separate binaries into one cluster.">
 <meta name="article-index-title" content="Distributed Hey: one program, more machines">
 <title>Distributed Hey: one program, more machines</title>
 <style>
-:root {
-  --bg:#f5f7f8; --panel:#fff; --panel2:#eef3f5; --ink:#142027; --muted:#5d6a72;
-  --line:#d9e2e6; --accent:#0b8797; --accent2:#6946c7; --good:#24734f; --warn:#a85f1b;
-  --bad:#a44732; --code:#111820; --codeInk:#e9f4f7; --shadow:0 14px 40px rgba(20,32,39,.08);
-}
-@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){
-  --bg:#0d1317; --panel:#151d22; --panel2:#1d282e; --ink:#edf4f7; --muted:#9dabb2;
-  --line:#29363d; --accent:#39c1d1; --accent2:#a88df1; --good:#68c692; --warn:#e1a254;
-  --bad:#e48268; --code:#080d11; --codeInk:#eef8fa; --shadow:0 18px 44px rgba(0,0,0,.28);
-}}
+:root{--bg:#f7f6f2;--ink:#17181c;--mid:#3a3d46;--muted:#5b5f6a;--line:#d3d0c8;--surface:#ffffff;--surface2:#efede7;
+--link:#1d4fb8;--acc:#1d4fb8;--acc-bg:#e7eefc;--good:#17703a;--good-bg:#e3f3e8;--warn:#875700;--warn-bg:#fcf1d6;--bad:#a8261d;--bad-bg:#fbe7e4;--violet:#5a3a9c;--violet-bg:#efe9fb;
+--code-bg:#f0eee8;--code-fg:#17181c}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#121317;--ink:#ececf0;--mid:#cfd1d8;--muted:#a6a9b3;--line:#3b3d45;--surface:#1b1c21;--surface2:#24262c;
+--link:#93b4ff;--acc:#93b4ff;--acc-bg:#1d2843;--good:#82d69c;--good-bg:#183024;--warn:#efc56a;--warn-bg:#382d17;--bad:#ff958a;--bad-bg:#3a1e1b;--violet:#c9b3ff;--violet-bg:#2a2140;
+--code-bg:#1e1f25;--code-fg:#ececf0}}
+:root[data-theme="dark"]{--bg:#121317;--ink:#ececf0;--mid:#cfd1d8;--muted:#a6a9b3;--line:#3b3d45;--surface:#1b1c21;--surface2:#24262c;
+--link:#93b4ff;--acc:#93b4ff;--acc-bg:#1d2843;--good:#82d69c;--good-bg:#183024;--warn:#efc56a;--warn-bg:#382d17;--bad:#ff958a;--bad-bg:#3a1e1b;--violet:#c9b3ff;--violet-bg:#2a2140;
+--code-bg:#1e1f25;--code-fg:#ececf0}
 *{box-sizing:border-box}
-html{scroll-behavior:smooth}
-body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.62 system-ui,-apple-system,"Segoe UI",sans-serif}
-main{max-width:1120px;margin:auto;padding:52px 22px 100px}
-h1,h2,h3{line-height:1.1;letter-spacing:-.025em;text-wrap:balance}
-h1{font-size:clamp(2.6rem,7vw,5.3rem);margin:.15em 0 .25em;max-width:12ch}
-h2{font-size:clamp(1.7rem,4vw,2.55rem);margin:2.4em 0 .55em}
-h3{font-size:1.15rem;margin:.2em 0 .45em}
-p{max-width:68ch;color:var(--muted)}
-.lede{font-size:clamp(1.12rem,2.4vw,1.42rem);color:var(--ink);max-width:61ch}
-.eyebrow{font:700 .74rem/1.2 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.13em;text-transform:uppercase;color:var(--accent)}
-.hero{display:grid;grid-template-columns:1.05fr .95fr;gap:34px;align-items:center;margin-bottom:58px}
-@media(max-width:860px){.hero{grid-template-columns:1fr}}
-.heroCard,.card,.callout,.terminal,.clusterPanel{background:var(--panel);border:1px solid var(--line);border-radius:20px;box-shadow:var(--shadow)}
-.heroCard{padding:22px}
-.dream{display:grid;grid-template-columns:1fr 64px 1fr;gap:14px;align-items:center;min-height:360px}
-@media(max-width:620px){.dream{grid-template-columns:1fr}.flowArrow{transform:rotate(90deg)}}
-.nodeStack{display:grid;gap:12px}
-.node{padding:15px;border-radius:14px;background:var(--panel2);border:1px solid var(--line)}
-.node strong{display:block;color:var(--ink)}
-.node small{display:block;color:var(--muted);margin-top:3px}
-.node.web{border-color:color-mix(in srgb,var(--accent) 50%,var(--line));background:color-mix(in srgb,var(--accent) 9%,var(--panel))}
-.node.worker{border-color:color-mix(in srgb,var(--accent2) 45%,var(--line));background:color-mix(in srgb,var(--accent2) 9%,var(--panel))}
-.flowArrow{height:4px;background:linear-gradient(90deg,var(--accent),var(--accent2));border-radius:99px;position:relative}
-.flowArrow:after{content:"";position:absolute;right:-1px;top:-5px;border-left:10px solid var(--accent2);border-top:7px solid transparent;border-bottom:7px solid transparent}
-.dreamCaption{grid-column:1/-1;text-align:center;color:var(--muted);font-size:.88rem}
-.pills{display:flex;gap:8px;flex-wrap:wrap;margin-top:20px}.pill{font:700 .76rem ui-monospace,monospace;border:1px solid var(--line);border-radius:999px;padding:6px 10px;background:var(--panel)}
-.pill.good{color:var(--good);border-color:color-mix(in srgb,var(--good) 50%,var(--line))}.pill.now{color:var(--accent)}
-.showcase{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin:24px 0 36px}
-@media(max-width:820px){.showcase{grid-template-columns:1fr}}
-.card{padding:20px}.card .num{font-size:2rem;font-weight:850;color:var(--ink);line-height:1}.card p{margin:.5em 0 0;font-size:.92rem}
-.codePair{display:grid;grid-template-columns:1fr 1fr;gap:16px}.codePair>div{min-width:0}@media(max-width:800px){.codePair{grid-template-columns:1fr}}
-pre{margin:0;background:var(--code);color:var(--codeInk);border-radius:16px;padding:18px;overflow:auto;font:14px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
-code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}.inline{background:var(--panel2);border:1px solid var(--line);padding:.1em .35em;border-radius:5px;color:var(--ink)}
-.sectionGrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(270px,.55fr);gap:22px;align-items:start}@media(max-width:900px){.sectionGrid{grid-template-columns:1fr}}
-.terminal{overflow:hidden}.termHead{padding:10px 14px;background:var(--panel2);border-bottom:1px solid var(--line);font:700 .76rem ui-monospace,monospace;color:var(--muted)}.terminal pre{border-radius:0}
-.output{border-left:4px solid var(--good)}
-.callout{padding:18px 20px}.callout h3{display:flex;align-items:center;gap:8px}.callout.detail{border-left:5px solid var(--accent)}.callout.warning{border-left:5px solid var(--warn)}.callout.target{border-left:5px solid var(--accent2)}
-.callout p:last-child{margin-bottom:0}
-.steps{counter-reset:step;display:grid;gap:16px}.step{counter-increment:step;display:grid;grid-template-columns:46px 1fr;gap:14px;align-items:start}.step:before{content:counter(step);display:grid;place-items:center;width:42px;height:42px;border-radius:13px;background:var(--accent);color:white;font-weight:850}.stepBody{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:18px;box-shadow:var(--shadow)}
-.compare{display:grid;grid-template-columns:1fr 80px 1fr;gap:12px;align-items:center;margin:24px 0}.compare .side{padding:20px;border-radius:18px;border:1px solid var(--line);background:var(--panel)}.compare .side.future{border-color:color-mix(in srgb,var(--accent2) 55%,var(--line));background:color-mix(in srgb,var(--accent2) 8%,var(--panel))}.compare .mid{text-align:center;font-size:2rem;color:var(--accent2)}@media(max-width:720px){.compare{grid-template-columns:1fr}.compare .mid{transform:rotate(90deg)}}
-.frictionGrid{display:grid;grid-template-columns:repeat(2,1fr);gap:14px}@media(max-width:760px){.frictionGrid{grid-template-columns:1fr}}.friction{padding:18px;border:1px solid var(--line);background:var(--panel);border-radius:16px}.friction .bad{font:700 .75rem ui-monospace,monospace;color:var(--bad);text-transform:uppercase;letter-spacing:.08em}.friction .fix{font:700 .75rem ui-monospace,monospace;color:var(--good);text-transform:uppercase;letter-spacing:.08em;margin-top:14px}.friction p{margin:.4em 0 0}
-.clusterPanel{padding:20px}.clusterTop{display:flex;justify-content:space-between;gap:12px;align-items:center;border-bottom:1px solid var(--line);padding-bottom:14px;margin-bottom:14px}.health{display:flex;gap:7px;align-items:center}.dot{width:10px;height:10px;border-radius:50%;background:var(--good)}.dot.warn{background:var(--warn)}
-.nodes{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}@media(max-width:780px){.nodes{grid-template-columns:repeat(2,1fr)}}.nodeTile{padding:14px;border-radius:14px;background:var(--panel2);border:1px solid var(--line)}.nodeTile .name{font-weight:800}.metric{display:flex;justify-content:space-between;font:12px ui-monospace,monospace;color:var(--muted);margin-top:8px}.bar{height:7px;border-radius:99px;background:color-mix(in srgb,var(--line) 70%,transparent);overflow:hidden;margin-top:6px}.bar>i{display:block;height:100%;background:linear-gradient(90deg,var(--accent),var(--accent2));border-radius:99px}
-.timeline{display:grid;grid-template-columns:repeat(5,1fr);gap:0;margin:28px 0}.mile{position:relative;padding:18px 12px 12px;border-top:4px solid var(--line)}.mile:before{content:"";position:absolute;width:14px;height:14px;border-radius:50%;background:var(--line);top:-9px;left:12px}.mile.done{border-color:var(--good)}.mile.done:before{background:var(--good)}.mile.now{border-color:var(--accent)}.mile.now:before{background:var(--accent)}.mile.next{border-color:var(--accent2)}.mile.next:before{background:var(--accent2)}.mile b{display:block;margin-top:4px}.mile small{color:var(--muted)}@media(max-width:820px){.timeline{grid-template-columns:1fr}.mile{border-top:0;border-left:4px solid var(--line);padding-left:22px}.mile:before{left:-9px;top:22px}}
-footer{margin-top:70px;padding-top:24px;border-top:1px solid var(--line);color:var(--muted);font-size:.9rem}
+html{scroll-behavior:smooth;-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.62 system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:hidden}
+main{max-width:960px;margin:0 auto;padding:1.4rem 16px 4rem}
+a{color:var(--link);text-underline-offset:.16em}
+h1{font-size:clamp(1.95rem,5vw,2.85rem);line-height:1.12;margin:.3rem 0 .8rem}
+h2{font-size:1.48rem;line-height:1.22;margin:2.8rem 0 .55rem;padding-top:.6rem;border-top:1px solid var(--line)}
+h3{font-size:1.12rem;margin:1.5rem 0 .4rem}
+p,li{max-width:74ch}
+.eyebrow{color:var(--muted);font-size:.88rem;margin:0}
+.lede{font-size:1.15rem;max-width:68ch;color:var(--mid)}
+.summary{background:var(--acc-bg);border-left:5px solid var(--acc);border-radius:8px;padding:.8rem 1.05rem;margin:.7rem 0 1.1rem}
+.summary strong:first-child{display:block;font-size:.78rem;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin-bottom:.2rem}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.88em;background:var(--code-bg);color:var(--code-fg);padding:.08em .3em;border-radius:4px;overflow-wrap:anywhere}
+pre{background:var(--code-bg);color:var(--code-fg);border:1px solid var(--line);border-radius:8px;padding:.85rem 1rem;overflow-x:auto;line-height:1.45;font-size:.89rem;margin:.5rem 0 1rem}
+pre code{background:transparent;padding:0;overflow-wrap:normal}
+pre.out{background:var(--surface);border-left:5px solid var(--good)}
+.runlabel{font-size:.78rem;color:var(--muted);margin:.6rem 0 .15rem;font-weight:700;letter-spacing:.03em;text-transform:uppercase}
+.note{background:var(--surface);border:1px solid var(--line);border-left:5px solid var(--acc);border-radius:8px;padding:.8rem 1.1rem;margin:1.1rem 0}
+.note.warn{border-left-color:var(--warn)}.note.good{border-left-color:var(--good)}.note.bad{border-left-color:var(--bad)}
+.note>p:first-child{margin-top:0}.note>p:last-child{margin-bottom:0}
+.puzzle{background:var(--violet-bg);border:1px dashed var(--violet);border-radius:8px;padding:.8rem 1.1rem;margin:1.1rem 0}
+.fig{margin:1.2rem 0 1.45rem;padding:.85rem;background:var(--surface);border:1px solid var(--line);border-radius:12px}
+.fig svg{display:block;width:100%;max-width:430px;height:auto;margin:0 auto}
+.dual-svg{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:.85rem}
+.dual-svg svg{max-width:none;margin:0}
+.fig figcaption{color:var(--muted);font-size:.86rem;margin-top:.6rem;max-width:none}
+.codePair{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:.85rem;margin:.7rem 0 1.1rem}
+.codePair>div{min-width:0}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:.91rem;margin:.6rem 0}
+th,td{border:1px solid var(--line);padding:.48rem .62rem;text-align:left;vertical-align:top}
+th{background:var(--surface2)}
+.badge{display:inline-block;padding:.05rem .48rem;border-radius:999px;font-size:.75rem;font-weight:700;border:1px solid currentColor;white-space:nowrap;vertical-align:.06em}
+.b-works{background:var(--good-bg);color:var(--good)}
+.b-partly{background:var(--warn-bg);color:var(--warn)}
+.b-decided{background:var(--acc-bg);color:var(--acc)}
+svg text{fill:var(--ink);font-family:system-ui,-apple-system,"Segoe UI",sans-serif;font-size:13.5px}
+svg .mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px}
+svg .muted{fill:var(--muted)}
+svg .small{font-size:12px}
+svg .bold{font-weight:700}
+svg .box{fill:var(--surface);stroke:var(--line);stroke-width:1.5}
+svg .box2{fill:var(--surface2);stroke:var(--line);stroke-width:1.5}
+svg .acc{fill:var(--acc-bg);stroke:var(--acc);stroke-width:1.6}
+svg .good{fill:var(--good-bg);stroke:var(--good);stroke-width:1.6}
+svg .warn{fill:var(--warn-bg);stroke:var(--warn);stroke-width:1.6}
+svg .bad{fill:var(--bad-bg);stroke:var(--bad);stroke-width:1.6}
+svg .vio{fill:var(--violet-bg);stroke:var(--violet);stroke-width:1.6}
+svg .line{stroke:var(--mid);stroke-width:1.7;fill:none}
+svg .badline{stroke:var(--bad);stroke-width:2;fill:none}
+svg .goodline{stroke:var(--good);stroke-width:2;fill:none}
+svg .accline{stroke:var(--acc);stroke-width:2;fill:none}
+svg .arrowhead{fill:var(--mid)}
+svg .t-good{fill:var(--good)}svg .t-bad{fill:var(--bad)}svg .t-acc{fill:var(--acc)}svg .t-warn{fill:var(--warn)}
+footer{margin-top:2.8rem;padding-top:1rem;border-top:1px solid var(--line);color:var(--muted);font-size:.9rem}
+@media(max-width:700px){.fig{padding:.6rem}}
 </style>
 <link rel="stylesheet" href="hey-docs-navigation.css">
 </head>
 <body>
 <nav class="hey-docs-nav" aria-label="Hey documentation"><a href="hey-docs-index.html">← Hey docs index</a><span aria-hidden="true">·</span><a href="hey-guide-start-here-first-steps-1.html">Start here: First steps (Guide 1)</a></nav>
 <main>
-<section class="hero">
-  <div>
-    <p class="eyebrow">Distributed Hey · practical guide</p>
-    <h1>Imagine if adding a machine felt like adding another worker.</h1>
-    <p class="lede">Your web process accepts a burst of work. Hey actors spread that work across cores, containers, and other machines. One machine disappears; the rest keep going. A replacement joins. Your application still mostly talks in actors, immutable values, and jobs.</p>
-    <p>New to the language? <a href="hey-guide-start-here-first-steps-1.html">Guide 1</a> is the quick tour; this page assumes you already know what an actor is. <a href="hey-reference-distributed-and-clusters-6.html">Reference 6</a> is the full reference for what this guide shows by hand.</p>
-    <div class="pills">
-      <span class="pill good">two machines talk today: send, call, monitor</span>
-      <span class="pill good">TLS, compiled programs</span>
-      <span class="pill now">Jobs across machines: decided, coming</span>
-    </div>
-  </div>
+<p class="eyebrow"><a href="index.html">&larr; Articles</a> · Distributed Hey walkthrough · toolchain 0.99.613a</p>
+<h1>Distributed Hey: run one program across two machines—and see how the cluster fits together</h1>
 
-  <div class="heroCard" aria-label="Visual of a Hey service spreading work across machines">
-    <div class="dream">
-      <div class="nodeStack">
-        <div class="node web"><strong>Web node</strong><small>accept upload</small></div>
-        <div class="node"><strong>Job coordinator</strong><small>1,000 immutable jobs</small></div>
-      </div>
-      <div class="flowArrow" aria-hidden="true"></div>
-      <div class="nodeStack">
-        <div class="node worker"><strong>worker-a</strong><small>same machine · healthy</small></div>
-        <div class="node worker"><strong>worker-b</strong><small>container · healthy</small></div>
-        <div class="node worker"><strong>worker-c</strong><small>Linux box · healthy</small></div>
-        <div class="node worker"><strong>worker-d</strong><small>restarted · rejoining</small></div>
-      </div>
-      <div class="dreamCaption">The goal: one programming model, more places where work can run.</div>
-    </div>
-  </div>
-</section>
+<p class="lede">Your web process receives a burst of uploads. One machine's Central Processing Unit (CPU) fills up while a Linux box under your desk sits idle. You'd like to bring that second machine online over Transport Layer Security (<code>TLS</code>), watch stale addresses fail safely when a node restarts, and see clearly what's running today in <code>0.99.613a</code> versus what's coming next. By the end of this walkthrough, you'll have compiled and run two talking Hey binaries yourself. (If you're looking for Application Programming Interface [API] tables, jump to <a href="hey-reference-distributed-and-clusters-6.html">Reference 6</a>.)</p>
 
-<section>
-  <p class="eyebrow">The goal</p>
-  <h2 id="add-a-machine-your-existing-jobs-use-it" data-doc-purpose="Read the earlier cluster goal and its assumptions.">Add a machine; your existing Jobs use it</h2>
-  <p>That is the ruling: an operator admits a machine to a trusted pool, and existing Jobs use its capacity <strong>without application changes</strong>. No socket names, no hand-built peer records, no retry loops in your code. There is no special cluster API to learn. <span class="pill now">Decided, coming</span></p>
-  <p>The layer underneath already works: separate Hey programs, on one machine or two, connect, authenticate with TLS, send, call, and watch each other die. The rest of this guide runs it.</p>
+<div class="summary"><strong>Status at a glance</strong>
+<span class="badge b-works">works today</span> Compile standalone binaries with <code>hey build</code>, connect over Transmission Control Protocol (<code>TCP</code>) or TLS, exchange immutable structured values via <code>Remote.send</code> and <code>Remote.call</code>, monitor peer crashes, refuse <code>stale_incarnation</code> frames after restarts, and replicate quorum logs via <code>hey_durable_log</code>.<br>
+<span class="badge b-decided">decided and coming</span> Wire Protocol v2 (32-bit Castagnoli Cyclic Redundancy Check [<code>CRC32C</code>] + multiplexed correlation ID [<code>corr_id</code>] channels), pooled <code>DistPeer</code> actors, mutual TLS (<code>mTLS</code>) seed join, lease-fenced horizontal <code>Jobs</code>, and graceful <code>Distributed.drain</code>.</div>
 
-  <div class="compare">
-    <div class="side">
-      <span class="eyebrow">not this</span>
-      <h3>A distributed VM</h3>
-      <p>No bytecode shipping. No shared distributed heap. No raw pointers sent across the network.</p>
-    </div>
-    <div class="mid">→</div>
-    <div class="side future">
-      <span class="eyebrow">this</span>
-      <h3>Normal native programs exchanging immutable values</h3>
-      <p>Each node is an ordinary compiled Hey program. Distribution is a library and runtime layer beside the actor model.</p>
-    </div>
-  </div>
-</section>
+<h2 id="see-a-real-remote-call-in-about-a-minute" data-doc-purpose="Follow the original remote-call demonstration.">1. Can I run a real two-node call on my laptop in 60 seconds?</h2>
+<p>Don't take a diagram's word for it—build and run <code>01_ping_pong.hey</code> from the toolchain's <code>examples/distributed</code> folder right now. You'll compile one native binary, start Node B in the background listening on port <code>9311</code>, and run Node A to call it:</p>
 
-<section>
-  <p class="eyebrow">Quick start · one machine</p>
-  <h2 id="see-a-real-remote-call-in-about-a-minute" data-doc-purpose="Follow the original remote-call demonstration.">See a real remote call in about a minute</h2>
-  <p>The demos ship with Hey, in the toolchain's <span class="inline">examples/distributed</span> folder. Copy them into an empty folder, build one, and start it twice: once as the server (node B) and once as the client (node A).</p>
-  <div class="terminal">
-    <div class="termHead">one terminal</div>
-    <pre data-example="runnable" data-setup="cp $TOOLCHAIN/examples/distributed/*.hey ."><code>$ hey build --allow dropped_result 01_ping_pong.hey -o ping_pong
+<p class="runlabel">Do this in one terminal · What you'll see</p>
+<pre class="out" data-example="runnable" data-setup="cp $TOOLCHAIN/examples/distributed/*.hey ."><code>$ hey build --allow dropped_result 01_ping_pong.hey -o ping_pong
 $ ./ping_pong server 9311 tcp &gt; b.log &amp;
 $ sleep 1
 $ ./ping_pong client 9311 tcp
@@ -149,21 +114,72 @@ B up mode=tcp incarnation=inc-...
 B listening on 127.0.0.1:9311
 B handshake ok with peer=A app=pingpong
 B stats frames_recv=3 frames_sent=2</code></pre>
-  </div>
-  <aside class="callout detail">
-    <h3>What just happened?</h3>
-    <p>Node A built a <span class="inline">RemotePid</span> (an actor address on another node), sent a request through <span class="inline">Remote.call</span>, and node B answered with an immutable structured reply. Each run gets a fresh <em>incarnation</em> id, so an address from an earlier run can never reach a restarted node by accident.</p>
-    <p>The <span class="inline">tcp</span> argument is the easy development mode: no certificates, and the same protocol above the connection.</p>
-  </aside>
-</section>
 
-<section>
-  <p class="eyebrow">Same machine · secure path</p>
-  <h2 id="now-run-the-same-demo-over-tls" data-doc-purpose="Add TLS to the demonstration.">Now run the same demo over TLS</h2>
-  <p>The toolchain carries test-only certificates in <span class="inline">test/fixtures/tls</span>. Copy the three files next to the demo. The demo reads its certificate paths from environment variables it names itself: the server needs its certificate and key, the client needs the authority that signed them and the name to check.</p>
-  <div class="terminal">
-    <div class="termHead">one terminal</div>
-    <pre data-example="runnable" data-setup="cp $TOOLCHAIN/examples/distributed/*.hey . &amp;&amp; cp $TOOLCHAIN/test/fixtures/tls/server-cert.pem $TOOLCHAIN/test/fixtures/tls/server-key.pem $TOOLCHAIN/test/fixtures/tls/ca-cert.pem ."><code>$ hey build --allow dropped_result 01_ping_pong.hey -o ping_pong
+<div class="note good"><strong>What just happened under the hood?</strong><p>Node A built an immutable <code>Remote.pid</code> value pointing at Node B, framed <code>{ping: 'hello from A'}</code> with <code>stdlib:Codec</code>, and waited on <code>Remote.call</code>. Node B checked that both processes share <code>app=pingpong</code>, ran its handler, and returned a structured reply. Neither node shipped bytecode, and there's no raw pointer crossing the socket.</p></div>
+
+<h2 id="add-a-machine-your-existing-jobs-use-it" data-doc-purpose="Read the earlier cluster goal and its assumptions.">2. How do native binaries share work without a distributed Virtual Machine (VM)?</h2>
+<p>The Maintainer ruled one clear target: an operator admits a machine into a trusted mTLS pool, and your ordinary <code>job Name … end</code> declarations start using its cores <strong>with zero application changes</strong>—there's no <code>Jobs.cluster</code> keyword, you don't install a distributed VM, and rolling upgrades don't trip an exact 256-bit Secure Hash Algorithm (SHA-256) binary lock:</p>
+
+<figure class="fig">
+<div class="dual-svg">
+<svg viewBox="0 0 320 356" role="img" aria-labelledby="dw1t dw1d">
+<title id="dw1t">Rejected approach: a shared-heap distributed VM</title>
+<desc id="dw1d">What Hey refuses: shipping bytecode over sockets, pretending pointers span machines, or hiding network failures behind transparent retries that duplicate external side effects.</desc>
+<rect x="6" y="6" width="308" height="344" rx="12" class="box2"/>
+<text x="16" y="29" class="bold t-bad">Refused: Distributed VM</text>
+
+<rect x="18" y="48" width="284" height="84" rx="8" class="bad"/>
+<text x="28" y="71" class="bold">1. Bytecode shipping</text>
+<text x="28" y="93" class="small">Requires a heavy VM on every host</text>
+<text x="28" y="113" class="small t-bad">Breaks native static binary deploys</text>
+
+<rect x="18" y="144" width="284" height="88" rx="8" class="bad"/>
+<text x="28" y="167" class="bold">2. Shared-memory illusion</text>
+<text x="28" y="189" class="small">Pretends a remote call is a local call</text>
+<text x="28" y="210" class="small t-bad">Silent retries double-charge customers</text>
+
+<rect x="18" y="244" width="284" height="88" rx="8" class="bad"/>
+<text x="28" y="267" class="bold">3. Lockstep binary upgrades</text>
+<text x="28" y="289" class="small">Exact SHA-256 lock halts whole fleet</text>
+<text x="28" y="310" class="small t-bad">Can't roll N -&gt; N+1 one host at a time</text>
+</svg>
+
+<svg viewBox="0 0 320 356" role="img" aria-labelledby="dw2t dw2d">
+<title id="dw2t">Hey's model: standalone native binaries exchanging immutable frames</title>
+<desc id="dw2d">Each node is a normal hey build native binary. Today (works today): immutable Codec frames over TLS with incarnation IDs. Next (decided and coming): Distributed.start mTLS seeds + unchanged job Resize ... end scaling across admitted workers.</desc>
+<rect x="6" y="6" width="308" height="344" rx="12" class="box2"/>
+<text x="16" y="29" class="bold t-good">Hey: Native Nodes + Frames</text>
+
+<rect x="18" y="48" width="284" height="92" rx="8" class="good"/>
+<text x="28" y="70" class="bold">1. Normal native binaries</text>
+<rect x="196" y="54" width="96" height="20" rx="10" class="box"/>
+<text x="244" y="68" text-anchor="middle" class="small bold t-good">works today</text>
+<text x="28" y="93" class="mono">hey build app.hey -o app</text>
+<text x="28" y="115" class="small">Exchanges immutable Codec values over TLS</text>
+
+<rect x="18" y="152" width="284" height="88" rx="8" class="good"/>
+<text x="28" y="174" class="bold">2. Honest failure boundaries</text>
+<rect x="196" y="158" width="96" height="20" rx="10" class="box"/>
+<text x="244" y="172" text-anchor="middle" class="small bold t-good">works today</text>
+<text x="28" y="197" class="small">Timeouts report outcome_unknown</text>
+<text x="28" y="217" class="small t-good">Incarnations block stale post-crash mail</text>
+
+<rect x="18" y="252" width="284" height="82" rx="8" class="acc"/>
+<text x="28" y="274" class="bold">3. Same job block scales out</text>
+<rect x="166" y="258" width="126" height="20" rx="10" class="box"/>
+<text x="229" y="272" text-anchor="middle" class="small bold t-acc">decided and coming</text>
+<text x="28" y="297" class="small">Admit mTLS node -&gt; claims leased shards</text>
+<text x="28" y="317" class="small t-acc">Zero Jobs.cluster rewrite in your app</text>
+</svg>
+</div>
+<figcaption>Figure 1. Distribution extends Hey's immutable message boundary across TLS links rather than inventing a distributed VM.</figcaption>
+</figure>
+
+<h2 id="now-run-the-same-demo-over-tls" data-doc-purpose="Add TLS to the demonstration.">3. How do I switch the link from local TCP to verified TLS?</h2>
+<p>Plaintext <code>tcp</code> is handy on <code>127.0.0.1</code>, while real networks need encryption and certificate verification so impostors can't join. Copy the test-only certificates from <code>$TOOLCHAIN/test/fixtures/tls</code> and pass them via environment variables (including <code>HEY_DIST_SNI</code> for TLS Server Name Indication [SNI])—you'll run the exact same binary over TLS: <span class="badge b-works">works today</span></p>
+
+<p class="runlabel">Do this · Encrypted TLS handshake on port 9312</p>
+<pre class="out" data-example="runnable" data-setup="cp $TOOLCHAIN/examples/distributed/*.hey . &amp;&amp; cp $TOOLCHAIN/test/fixtures/tls/server-cert.pem $TOOLCHAIN/test/fixtures/tls/server-key.pem $TOOLCHAIN/test/fixtures/tls/ca-cert.pem ."><code>$ hey build --allow dropped_result 01_ping_pong.hey -o ping_pong
 $ HEY_DIST_CERT=server-cert.pem HEY_DIST_KEY=server-key.pem ./ping_pong server 9312 tls &gt; b.log &amp;
 $ sleep 1
 $ HEY_DIST_CA=ca-cert.pem HEY_DIST_SNI=localhost ./ping_pong client 9312 tls
@@ -176,41 +192,35 @@ B up mode=tls incarnation=inc-...
 B listening on 127.0.0.1:9312
 B handshake ok with peer=A app=pingpong
 B stats frames_recv=3 frames_sent=2</code></pre>
-  </div>
-  <div class="callout warning">
-    <h3>Those certificates are for the demo.</h3>
-    <p>Never put the fixture's private key into a real service. A real deployment issues a server certificate for the name the service actually uses.</p>
-  </div>
-</section>
 
-<section>
-  <p class="eyebrow">Two real machines</p>
-  <h2 id="move-node-b-to-another-computer" data-doc-purpose="Run the remote peer on another computer.">Move node B to another computer</h2>
-  <p>Build the demo on each machine (a Mac program doesn't run on Linux, and the other way round). Say node B is reachable at 192.168.1.20. The server binds to that address and waits longer for the client; the client connects to that address but checks the certificate against the name <span class="inline">localhost</span>, because that is the name the fixture certificate was issued for. A real certificate would carry the real service name.</p>
-  <div class="codePair">
-    <div>
-      <p><strong>Machine B: server</strong></p>
-      <pre data-example="fragment" data-needs="two machines"><code>$ HEY_DIST_BIND=192.168.1.20 HEY_DIST_ACCEPT_MS=15000 \
+<div class="note warn"><strong>Watch out: never ship fixture keys, and open fresh <code>connect_tls</code> sessions on reconnect.</strong><p>Issue real certificates matching your host's Domain Name System (DNS) name before running across a network. Also note that in <code>0.99.613a</code>, <code>DistTransport.reconnect</code> dials <code>'tcp'</code>—call <code>DistTransport.connect_tls</code> directly when re-establishing an encrypted link until supervised <code>DistPeer</code> TLS reconnects land (<span class="badge b-decided">decided and coming</span>).</p></div>
+
+<h2 id="move-node-b-to-another-computer" data-doc-purpose="Run the remote peer on another computer.">4. How do I move Node B onto a second machine?</h2>
+<p>Build <code>ping_pong</code> natively on each host for its Operating System (OS) and chip, or cross-compile with <code>hey build --target linux-x64</code> (<span class="badge b-partly">partly works</span> today: cross-OS final linking from macOS to Linux requires a Linux cross-linker/sysroot or building inside a Linux container, while bundled hermetic <code>lld</code> + staged runtime archives are <span class="badge b-decided">decided and coming</span>). Suppose Machine B sits at <code>192.168.1.20</code>:</p>
+
+<div class="codePair">
+  <div>
+    <p class="runlabel">Machine B · Server</p>
+    <pre data-example="fragment" data-needs="two machines"><code>$ HEY_DIST_BIND=192.168.1.20 HEY_DIST_ACCEPT_MS=15000 \
     HEY_DIST_CERT=server-cert.pem HEY_DIST_KEY=server-key.pem \
     ./ping_pong server 9101 tls</code></pre>
-    </div>
-    <div>
-      <p><strong>Machine A: client</strong></p>
-      <pre data-example="fragment" data-needs="two machines"><code>$ HEY_DIST_PEER=192.168.1.20 \
+  </div>
+  <div>
+    <p class="runlabel">Machine A · Client</p>
+    <pre data-example="fragment" data-needs="two machines"><code>$ HEY_DIST_PEER=192.168.1.20 \
     HEY_DIST_CA=ca-cert.pem HEY_DIST_SNI=localhost \
     ./ping_pong client 9101 tls</code></pre>
-    </div>
   </div>
-  <p>The output is the same as on one machine, with B listening on 192.168.1.20.</p>
-</section>
+</div>
+<p>You'll get the exact same handshake and <code>pong</code> reply, with Node B bound to <code>192.168.1.20:9101</code>. (On real certs, set <code>HEY_DIST_SNI</code> to Machine B's certificate hostname instead of <code>localhost</code>.)</p>
 
-<section>
-  <p class="eyebrow">Break it on purpose</p>
-  <h2 id="distribution-matters-when-something-dies" data-doc-purpose="Understand the failure cases behind distribution.">Distribution matters when something dies</h2>
-  <p>A restarted node is a new node. Here node A sends one message addressed to an earlier incarnation of B, which B must refuse, and then makes a normal call, which B answers.</p>
-  <div class="terminal">
-    <div class="termHead">one terminal</div>
-    <pre data-example="runnable" data-setup="cp $TOOLCHAIN/examples/distributed/*.hey ."><code>$ hey build --allow dropped_result 04_stale_incarnation.hey -o stale
+<h2 id="distribution-matters-when-something-dies" data-doc-purpose="Understand the failure cases behind distribution.">5. What happens when Node B crashes and restarts on the same port?</h2>
+<p>Suppose Node B crashes, wipes its in-memory actor state, and boots right back up on port <code>9313</code>. What if Node A still holds an old <code>Remote.pid</code> from before the crash? Run <code>04_stale_incarnation.hey</code> to see:</p>
+
+<div class="puzzle"><strong>What would you predict?</strong> Node A sends a message stamped with an older incarnation ID first, then sends a call stamped with Node B's current incarnation. Does the first message sneak through because the Internet Protocol (IP) address and port match? No—it's rejected right at the door!</div>
+
+<p class="runlabel">Do this · Break it on purpose</p>
+<pre class="out" data-example="runnable" data-setup="cp $TOOLCHAIN/examples/distributed/*.hey ."><code>$ hey build --allow dropped_result 04_stale_incarnation.hey -o stale
 $ ./stale server 9313 tcp &gt; b.log &amp;
 $ sleep 1
 $ ./stale client 9313 tcp
@@ -226,57 +236,129 @@ B handshake ok
 B serve event=stale_incarnation
 B serve event=answered
 B serve event=bye</code></pre>
-  </div>
-  <p><a href="hey-reference-distributed-and-clusters-6.html#demos">Reference 6</a> runs the other two demos the same way: <span class="inline">02_remote_actor</span> shows <span class="inline">Remote.send</span> reaching a remote mailbox, and <span class="inline">03_remote_monitor</span> shows the surviving node told <span class="inline">NODE_DOWN</span> when its peer dies.</p>
-</section>
 
-<section>
-  <p class="eyebrow">What still feels manual</p>
-  <h2 id="today-s-friction-and-the-piece-that-removes-it" data-doc-purpose="Read the coordination gap identified by the essay.">Today's friction, and the piece that removes it</h2>
-  <div class="frictionGrid">
-  <div class="friction">
-    <h3>You create peers and connections yourself.</h3>
-    <p>Application code knows host names, ports and handshakes. <b class="fix">Fix:</b> a node service, a supervised runtime part that owns listeners, peer connections, reconnects and backoff. <span class="pill">Proposed</span></p>
-  </div>
-  <div class="friction">
-    <h3>You build remote actor addresses yourself.</h3>
-    <p>You call <span class="inline">Remote.pid(node, name)</span> and keep track of where the actor lives. <b class="fix">Fix:</b> a registry with discovery and placement; admitted machines advertise what they can run. <span class="pill">Proposed</span></p>
-  </div>
-  <div class="friction">
-    <h3>Jobs don't spread across machines.</h3>
-    <p>The transport moves messages, but Jobs still run on one machine. <b class="fix">Fix:</b> ordinary Jobs, unchanged, running across nodes, with accepted work recorded before the receipt and numbered attempts so a stale worker can't overwrite a result. <span class="pill now">The goal is decided, coming</span></p>
-  </div>
-  <div class="friction">
-    <h3>What a send promises across machines isn't written down yet.</h3>
-    <p>Today a remote send is accepted for transport, at most once. <b class="fix">Fix:</b> the delivery contract: what send, call, monitor and a Job receipt promise, tested against lost acknowledgements, duplicates and reordering. <span class="pill now">Decided, coming</span></p>
-  </div>
-  <div class="friction">
-    <h3>You can't see the cluster as a whole.</h3>
-    <p>Each demo prints its own facts. <b class="fix">Fix:</b> one record shape for node health, actors, mailbox and Job depth, latency, traffic, backpressure, dead letters and supervision history. <span class="pill">Proposed</span></p>
-  </div>
-  </div>
-</section>
+<figure class="fig">
+<svg viewBox="0 0 320 352" role="img" aria-labelledby="dw3t dw3d">
+<title id="dw3t">Incarnation rejection today and supervised DistPeer heartbeats coming next</title>
+<desc id="dw3d">Top (works today): Node B boots with new incarnation inc-b2; old frame stamped inc-b1 is rejected as event=stale_incarnation, while current inc-b2 call gets reply=pong. Bottom (decided and coming): pooled DistPeer actor owns the TLS socket via await, multiplexes concurrent calls by corr_id, and runs 1 s PING/PONG heartbeats to fire on_node_down automatically.</desc>
+<defs><marker id="dwa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="arrowhead"/></marker></defs>
+<rect x="6" y="6" width="308" height="340" rx="12" class="box2"/>
+<text x="16" y="29" class="bold">Peer identity &amp; supervision</text>
 
-<section>
-  <p class="eyebrow">State that survives a machine</p>
-  <h2 id="durability-is-a-named-promise" data-doc-purpose="Understand the durability promise discussed there.">Durability is a named promise</h2>
-  <p>A peer accepting bytes is not the same as a change surviving that peer's disk. The <code>hey_durable_log</code> package makes the difference explicit: a local append reports <span class="inline">local_durable</span> only after the storage barrier, and the cluster layer reports <span class="inline">quorum_durable</span> only after a majority confirms its own durable copy. A missing majority is an error, never a quiet downgrade. <a href="hey-reference-distributed-and-clusters-6.html#durable">Reference 6</a> covers how to use it.</p>
-</section>
+<rect x="16" y="46" width="288" height="128" rx="9" class="good"/>
+<text x="26" y="68" class="bold">Incarnation guard</text>
+<rect x="196" y="52" width="96" height="20" rx="10" class="box"/>
+<text x="244" y="66" text-anchor="middle" class="small bold t-good">works today</text>
+<text x="26" y="92" class="mono t-bad">pid(inc-b1) -&gt; event=stale_incarnation</text>
+<text x="26" y="114" class="mono t-good">pid(inc-b2) -&gt; event=answered ('pong')</text>
+<text x="26" y="136" class="small">Same IP:port, new boot = new logical node</text>
+<text x="26" y="156" class="small muted">03_remote_monitor also fires NODE_DOWN</text>
 
-<section>
-  <p class="eyebrow">Why this is worth finishing</p>
-  <h2 id="hey-starts-from-unusually-good-distributed-assumptions" data-doc-purpose="Read the assumptions supporting the earlier distributed design.">Hey starts from unusually good distributed assumptions</h2>
-  <div class="showcase">
-    <div class="card"><h3>Immutable values</h3><p>Messages already cross an ownership boundary. A machine boundary is another copy boundary, not a shared-memory illusion.</p></div>
-    <div class="card"><h3>Actors</h3><p>Concurrency is already message-oriented. Distribution extends that model instead of replacing it with remote procedure calls. Why the actors are built the way they are: <a href="hey-actors-design-1.html">Designing Hey's Actors</a> and <a href="hey-actors-million-actors-2.html">How Hey Runs a Million Actors</a>.</p></div>
-    <div class="card"><h3>Native programs</h3><p>No distributed VM. Each node is a normal compiled program with a small networking layer beside the actor system.</p></div>
-  </div>
-  <p class="lede">The goal is not to prove that two computers can exchange <span class="inline">pong</span>. That part works. The goal is to make adding a computer feel like giving the same Hey program more places where actors and jobs can run, and to make the cluster observable enough that you trust it when something goes wrong.</p>
-</section>
+<path d="M160 174 L160 198" class="accline" marker-end="url(#dwa)"/>
+
+<rect x="16" y="200" width="288" height="132" rx="9" class="acc"/>
+<text x="26" y="222" class="bold">Supervised DistPeer actor</text>
+<rect x="166" y="206" width="126" height="20" rx="10" class="box"/>
+<text x="229" y="220" text-anchor="middle" class="small bold t-acc">decided and coming</text>
+<text x="26" y="246" class="small">Owns TLS socket via Io.transfer + await</text>
+<text x="26" y="268" class="small">24B Wire v2 header + CRC32C + corr_id</text>
+<text x="26" y="290" class="small">100s of concurrent Remote.calls on 1 link</text>
+<text x="26" y="312" class="small t-acc bold">Auto 1 s PING/PONG -&gt; auto on_node_down</text>
+</svg>
+<figcaption>Figure 2. Incarnation IDs prevent ghost deliveries after a crash (<span class="badge b-works">works today</span>); <code>DistPeer</code> turns each peer connection into a self-healing, multiplexed actor (<span class="badge b-decided">decided and coming</span>).</figcaption>
+</figure>
+
+<h2 id="durability-is-a-named-promise" data-doc-purpose="Understand the durability promise discussed there.">6. How do quorum logs and fencing epochs stop zombie workers?</h2>
+<p>Writing bytes to a TCP socket doesn't mean they survived a disk crash, and losing heartbeats from Worker 1 doesn't prove Worker 1 stopped running. Hey separates storage durability from bounded Time To Live (TTL) lease authority so split-brain nodes can't double-commit:</p>
+
+<figure class="fig">
+<svg viewBox="0 0 320 388" role="img" aria-labelledby="dw4t dw4d">
+<title id="dw4t">hey_durable_log quorum replication plus monotonic Job lease fencing</title>
+<desc id="dw4d">Top (works today): hey_durable_log appends locally (local_durable) and replicates across a majority of nodes before returning quorum_durable, fencing stale leaders by term. Bottom (decided and coming): Horizontal Jobs issue {attempt: 1, fencing_epoch: 41} to worker-1; after 15 s timeout, shard leader logs {attempt: 2, epoch: 42} for worker-2 and rejects late epoch 41 writes with stale_fencing_epoch.</desc>
+<defs><marker id="dw4a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="arrowhead"/></marker></defs>
+<rect x="6" y="6" width="308" height="376" rx="12" class="box2"/>
+<text x="16" y="29" class="bold">Quorum + Lease Fencing</text>
+
+<rect x="16" y="46" width="288" height="122" rx="9" class="good"/>
+<text x="26" y="68" class="bold">hey_durable_log quorum</text>
+<rect x="196" y="52" width="96" height="20" rx="10" class="box"/>
+<text x="244" y="66" text-anchor="middle" class="small bold t-good">works today</text>
+<text x="26" y="92" class="small">Majority confirms -&gt; returns quorum_durable</text>
+<text x="26" y="114" class="small">Missing majority -&gt; explicit error (no lie)</text>
+<text x="26" y="136" class="small t-good">Term numbers fence deposed log leaders</text>
+<text x="26" y="155" class="small muted">Repairs divergent uncommitted replica tails</text>
+
+<path d="M160 168 L160 194" class="accline" marker-end="url(#dw4a)"/>
+
+<rect x="16" y="196" width="288" height="172" rx="9" class="acc"/>
+<text x="26" y="218" class="bold">Horizontal Jobs fencing</text>
+<rect x="166" y="202" width="126" height="20" rx="10" class="box"/>
+<text x="229" y="216" text-anchor="middle" class="small bold t-acc">decided and coming</text>
+<text x="26" y="242" class="mono">1. worker-1 gets {attempt: 1, epoch: 41}</text>
+<text x="26" y="264" class="small">2. Stalls &gt; 15 s Time To Live (TTL)</text>
+<text x="26" y="286" class="mono">3. worker-2 gets {attempt: 2, epoch: 42}</text>
+<text x="26" y="308" class="mono t-bad">4. Late worker-1 (41 &lt; 42) -&gt; REJECTED</text>
+<text x="26" y="330" class="small t-good bold">5. worker-2 (epoch: 42) commits receipt</text>
+<text x="26" y="352" class="small muted">Jobs.ensure(key: 'inv-8841') dedupes cluster-wide</text>
+</svg>
+<figcaption>Figure 3. <code>hey_durable_log</code> provides majority-confirmed storage today; horizontal <code>Jobs</code> builds numbered attempt leases and <code>fencing_epoch</code> checks directly on top of it.</figcaption>
+</figure>
+
+<h2 id="today-s-friction-and-the-piece-that-removes-it" data-doc-purpose="Read the coordination gap identified by the essay.">7. What still feels manual today—and what removes that friction?</h2>
+<p>When you run the demos in <code>examples/distributed</code> today, you'll spot five manual seams. Every one of them maps to a concrete <span class="badge b-decided">decided and coming</span> subsystem:</p>
+
+<div class="scroll"><table>
+<thead><tr><th>Manual seam in <code>0.99.613a</code></th><th>What removes it next (<span class="badge b-decided">decided and coming</span>)</th></tr></thead><tbody>
+<tr><td><strong>Hand-wired sockets &amp; single-caller <code>Remote.call</code></strong></td><td><code>Distributed.start({seeds, tls, compat})</code> spawns supervised <code>DistListener</code> and <code>DistPeer</code> actors that multiplex concurrent calls by <code>corr_id</code> and verify <code>CRC32C</code> frame checksums.</td></tr>
+<tr><td><strong>Manual <code>Remote.pid(node, 'inbox')</code> construction</strong></td><td>Location-transparent <code>ActorRef</code> proxies so <code>send actor_ref, msg</code>, <code>Actor.monitor</code>, <code>Actor.link</code>, and <code>Distributed.whereis('coordinator')</code> work unchanged across machines.</td></tr>
+<tr><td><strong>Single-machine <code>job Name … end</code> queues</strong></td><td>64-shard horizontal <code>Jobs</code> claiming batches across all admitted nodes advertising that worker, guarded by 15 s attempt leases and monotonic <code>fencing_epoch</code> tokens.</td></tr>
+<tr><td><strong>Exact build-hash lock during deploys</strong></td><td>Rolling-upgrade handshake (<code>min_schema .. schema</code>) plus graceful <code>Distributed.drain(15_000)</code> on <code>SIGTERM</code> so you can deploy <code>N+1</code> one machine at a time with zero dropped jobs.</td></tr>
+<tr><td><strong>Ad-hoc per-demo log lines</strong></td><td><code>Distributed.observe()</code> returning one canonical three-plane record: <code>{control, work, observe}</code> (<code>L-ACT-09</code>).</td></tr>
+</tbody></table></div>
+
+<figure class="fig">
+<svg viewBox="0 0 320 342" role="img" aria-labelledby="dw5t dw5d">
+<title id="dw5t">Zero-downtime rolling deploy with Distributed.drain and three-plane telemetry</title>
+<desc id="dw5d">Decided and coming: When SIGTERM hits node worker-eu-2, Distributed.drain(15_000) marks state 'draining' in gossip, releases unstarted Job leases immediately (0 TTL wait), finishes active turns within 15 s, and exposes {control, work, observe} via Distributed.observe() while N and N+1 schema nodes run side by side.</desc>
+<defs><marker id="dw5a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="arrowhead"/></marker></defs>
+<rect x="6" y="6" width="308" height="330" rx="12" class="box2"/>
+<text x="16" y="29" class="bold">Graceful drain &amp; deploy</text>
+<rect x="174" y="13" width="132" height="22" rx="11" class="acc"/>
+<text x="240" y="28" text-anchor="middle" class="small bold t-acc">decided and coming</text>
+
+<rect x="16" y="46" width="288" height="66" rx="8" class="warn"/>
+<text x="26" y="68" class="bold">1. SIGTERM -&gt; Distributed.drain(15_000)</text>
+<text x="26" y="90" class="small">Gossips state: 'draining' -&gt; peers stop routing</text>
+<text x="26" y="106" class="small t-warn">Releases queued unstarted leases in 0 ms</text>
+
+<path d="M160 112 L160 136" class="line" marker-end="url(#dw5a)"/>
+
+<rect x="16" y="138" width="288" height="66" rx="8" class="good"/>
+<text x="26" y="160" class="bold">2. Finish active turns + roll N -&gt; N+1</text>
+<text x="26" y="182" class="mono">compat: {min_schema: 4, schema: 5}</text>
+<text x="26" y="198" class="small t-good">Old &amp; new binaries coexist during rollout</text>
+
+<path d="M160 204 L160 228" class="line" marker-end="url(#dw5a)"/>
+
+<rect x="16" y="230" width="288" height="92" rx="8" class="acc"/>
+<text x="26" y="252" class="bold">3. Distributed.observe() (L-ACT-09)</text>
+<text x="26" y="274" class="mono">control: {nodes, links, shard_leaders}</text>
+<text x="26" y="293" class="mono">work:    {actors, jobs_leased, retries}</text>
+<text x="26" y="312" class="mono">observe: {rtt_ns, lease_fences_rejected}</text>
+</svg>
+<figcaption>Figure 4. Graceful draining and rolling schema checks let you upgrade machines one by one without waiting out 15-second lease timeouts (<span class="badge b-decided">decided and coming</span>).</figcaption>
+</figure>
+
+<h2 id="hey-starts-from-unusually-good-distributed-assumptions" data-doc-purpose="Read the assumptions supporting the earlier distributed design.">8. Why do Hey's local rules make multi-machine scaling cleaner?</h2>
+<ul>
+<li><strong>Immutable values from day one:</strong> Every local <code>send</code> or Job item is already an immutable value, so crossing a TLS socket is just encoding bytes—never untangling shared mutable pointers.</li>
+<li><strong>Actors and bounded Jobs already separate state from compute:</strong> Stateful actors (<a href="hey-reference-actors-and-failure-4.html">Reference 4</a>, <a href="hey-actors-million-actors-2.html">Actors 2</a>) keep ownership explicit, while stateless <code>job</code> pools (<a href="hey-reference-workers-jobs-streams-5.html">Reference 5</a>) already carry receipts, retries, and idempotency keys ready for cross-node leases.</li>
+<li><strong>Single-file native binaries:</strong> Deploying a node means copying one compiled executable and its TLS cert onto a Linux server or container—no runtime VM installation required.</li>
+</ul>
 
 <footer>
-  Distributed Hey · practical guide. The "one terminal" sessions compile to native executables via <code>hey build</code> on 0.99.610a's unified native pipeline.
-<p class="site-copyright" style="margin-top:0.75rem;font-size:0.85rem;opacity:0.78">© 2014–2027 JayTeeSF. All rights reserved.</p>
+  Distributed Hey walkthrough · every runnable terminal session above compiles to native machine code via <code>hey build</code> and is verified against <code>0.99.613a</code>. Read <a href="hey-reference-distributed-and-clusters-6.html">Reference 6: Distributed Hey and clusters</a> next.
+  <p class="site-copyright" style="margin-top:0.75rem;font-size:0.85rem;opacity:0.78">© 2014–2027 JayTeeSF. All rights reserved.</p>
 </footer>
 </main>
 </body>

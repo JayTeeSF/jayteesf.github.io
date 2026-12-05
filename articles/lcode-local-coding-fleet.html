@@ -107,7 +107,7 @@ sup>a[href^="#n"]{text-decoration:none;font-size:.75em;padding:0 .1em}
 <h1><code>lcode</code>: Running a 256 GiB local coding fleet from a zero-RAM thin client</h1>
 <p class="lede">You're two hours into a refactor and stuck between two bad options: pay frontier API (Application Programming Interface) token rates for routine twenty-line edits and test retries, or load a local LLM (Large Language Model) on your laptop and watch macOS swap to a crawl the moment repository context grows — while a central 256 GiB (gibibytes, 2<sup>30</sup> bytes) Apple Silicon studio host sits mostly idle on your LAN (Local Area Network). <code>lcode</code> is our compiled Hey CLI (Command-Line Interface) and ACI (Agent-Computer Interface) harness that turns that central fleet host into a co-resident multi-model coding fleet over SSH (Secure Shell) loopback tunnels for thin Mac and Linux clients spending <code>0.0 GiB</code> of local RAM (Random-Access Memory) on model weights.</p>
 
-<pre><code><span class="cmd">$ lcode doctor</span>
+<pre data-example="fragment" data-needs="private lcode CLI and SSH loopback tunnel to a central 256 GiB fleet host"><code><span class="cmd">$ lcode doctor</span>
 <span class="out">[lcode:verify] 1/5 Verifying SSH loopback tunnel &amp; central fleet host health...
 [lcode:verify]   PASS: Encrypted SSH loopback tunnel -&gt; fleet host bound strictly to 127.0.0.1.
 [lcode:verify] 3/5 Testing structured tool-calling &amp; non-reasoning worker lane...
@@ -156,7 +156,7 @@ sup>a[href^="#n"]{text-decoration:none;font-size:.75em;padding:0 .1em}
 
 <h2 id="fleet-memory">1. Pin four specialized roles on one <code>256 GiB</code> host so every laptop spends <code>0 GiB</code> on weights</h2>
 <p><span class="badge b-works">Works today</span> <span class="badge b-partly">Partly works</span> (remaining POSIX [Portable Operating System Interface] process helpers are migrating to pure-Hey standard library calls<sup><a href="#n1">1</a></sup>)</p>
-<p>Running weights on the same laptop that compiles your project and runs your browser pits two memory hogs against each other. In <code>lcode</code> (compiled with <code>hey build</code> into cached native binaries with zero Python), we split the job cleanly in two: one central <code>256 GiB</code> Apple Silicon studio host holds every active checkpoint in Unified Memory, and every client machine runs a tiny native Hey binary (<a href="hey-guide-build-and-deploy-7.html">Guide 7</a>) that talks exclusively to <code>127.0.0.1</code> over an encrypted SSH loopback tunnel.</p>
+<p>Running weights on the same laptop that compiles your project and runs your browser pits two memory hogs against each other. In <code>lcode</code> (compiled with <code>hey build</code> into cached native binaries so you don't carry a Python runtime), we split the job cleanly in two: one central <code>256 GiB</code> Apple Silicon studio host holds every active checkpoint in Unified Memory, and every client machine runs a tiny native Hey binary (<a href="hey-guide-build-and-deploy-7.html">Guide 7</a>) that talks exclusively to <code>127.0.0.1</code> over an encrypted SSH loopback tunnel — so your laptop doesn't spend a single megabyte on model weights.</p>
 
 <figure class="fig" aria-labelledby="f1-cap">
 <svg viewBox="0 0 900 475" role="img" aria-labelledby="f1-title f1-desc">
@@ -236,15 +236,15 @@ sup>a[href^="#n"]{text-decoration:none;font-size:.75em;padding:0 .1em}
 </figure>
 
 <h3>Reserve clean Metal KV headroom instead of packing Unified Memory to the brim</h3>
-<p>On Apple Silicon, macOS carves out an OS reserve from Unified Memory and exposes the remainder under a single Metal GPU (Graphics Processing Unit) working-set ceiling. Every active byte on the GPU has to fit under that ceiling at the same time: static model weights, every open KV context slot across connected laptops and build machines, and prefill scratch buffers.</p>
-<p>Rather than filling Unified Memory with a single giant checkpoint, our default co-resident fleet pins four specialized checkpoints under a persistent background service managed by our local MLX (Apple's Machine Learning array framework) inference server on <code>127.0.0.1</code>:</p>
+<p>On Apple Silicon, macOS carves out an OS reserve from Unified Memory and exposes what's left under a single Metal GPU (Graphics Processing Unit) working-set ceiling. Every active byte on the GPU has to fit under that ceiling at the same time: static model weights, every open KV context slot across connected laptops and build machines, and prefill scratch buffers. If you pack weights right up to that cap, there's no room left when two laptops send long repo prompts at once.</p>
+<p>Rather than filling Unified Memory with a single giant checkpoint, we've pinned four specialized checkpoints in our default co-resident fleet under a persistent background service managed by our local MLX (Apple's Machine Learning array framework) inference server on <code>127.0.0.1</code>:</p>
 <ul>
 <li><strong>Pinned Sparse MoE Planner/Manager:</strong> a sparse Mixture-of-Experts checkpoint with high total capacity in RAM but a small active parameter slice routed per token across a long repository context window — giving cross-file planning and final synthesis strong reasoning capacity without dense-model bandwidth drag.</li>
 <li><strong>Pinned Fast Coding Workers:</strong> a mid-size dense coding model configured with parallel worker context lanes and accelerated by speculative draft-and-verify decoding (where a lightweight draft model proposes several tokens ahead and the target model verifies them in one parallel pass) for rapid edits, targeted audits, and background session compaction.</li>
 <li><strong>Pinned Local Embedding &amp; Reranking:</strong> dedicated embedding and cross-encoder reranking models that handle repository and documentation retrieval locally without burning prompt context tokens.</li>
 </ul>
 <p>Keeping all four co-resident checkpoints comfortably below the Metal working-set ceiling leaves generous clean GPU headroom backed by a hot RAM prefix cache and paged NVMe (Non-Volatile Memory Express) SSD (Solid-State Drive) KV storage. When a hard concurrency proof or architectural review warrants a much larger checkpoint, running <code>lcode --heavy</code> automatically unloads the default co-resident tier first, loads the heavyweight model into an exclusive slot that still preserves clean KV headroom, and reverts to the default co-resident fleet once its idle TTL (Time To Live) expires.</p>
-<p>On every paired Mac or Linux client, <code>lcode</code> supervises a background SSH loopback port forward and verifies active socket bindings on every startup, refusing any listener exposed on <code>0.0.0.0</code> or <code>[::]</code>. Close your laptop on a flight away from the studio LAN, and exponential-backoff health probes present a quick recovery prompt that switches your session cleanly onto a small local fallback runtime (<code>--local</code>).</p>
+<p>On every paired Mac or Linux client, <code>lcode</code> supervises a background SSH loopback port forward and verifies active socket bindings on every startup—it won't start if any listener is exposed on <code>0.0.0.0</code> or <code>[::]</code>. Close your laptop on a flight away from the studio LAN, and you're not stuck: exponential-backoff health probes present a quick recovery prompt that switches your session cleanly onto a small local fallback runtime (<code>--local</code>).</p>
 
 <h2 id="three-modes">2. Route each job by shape: single-turn <code>direct</code>, parallel OS-process <code>delegate</code>, or checked <code>repair</code></h2>
 <p><span class="badge b-works">Works today</span></p>
@@ -344,7 +344,7 @@ sup>a[href^="#n"]{text-decoration:none;font-size:.75em;padding:0 .1em}
 <div class="split">
 <div>
 <p class="cap">Phase 1 output: self-contained planner JSON</p>
-<pre><code><span class="out">{
+<pre data-example="fragment" data-needs="illustrative Phase 1 planner JSON decomposition emitted by lcode delegate"><code><span class="out">{
   "plan_summary": "Audit loopback check + design edge specs",
   "worker_tasks": [
     {
@@ -360,7 +360,7 @@ sup>a[href^="#n"]{text-decoration:none;font-size:.75em;padding:0 .1em}
 </div>
 <div>
 <p class="cap">Phase 2 execution: isolated OS worker processes</p>
-<pre><code><span class="out"># Each child process opens its own loopback TCP socket:
+<pre data-example="fragment" data-needs="architecture sketch of parallel OS child worker sockets in lcode delegate"><code><span class="out"># Each child process opens its own loopback TCP socket:
 Worker A (OS child 1) ─┐
                        ├──&gt; Parallel speculative batching
 Worker B (OS child 2) ─┘    on central fleet host
@@ -457,7 +457,7 @@ Worker B (OS child 2) ─┘    on central fleet host
 <div class="split">
 <div>
 <p class="cap">Fragile: raw LLM whole-file or unified diff</p>
-<pre><code><span class="out">@@ -4,8 +4,8 @@ export function movingAverage(samples, windowSize) {
+<pre data-example="fragment" data-needs="counterexample unified diff hunk showing drifted line counts and elided lines"><code><span class="out">@@ -4,8 +4,8 @@ export function movingAverage(samples, windowSize) {
    const out = [];
 -  for (let i = 0; i + windowSize &lt; samples.length; i++) {
 +  for (let i = 0; i + windowSize &lt;= samples.length; i++) {
@@ -468,7 +468,7 @@ Worker B (OS child 2) ─┘    on central fleet host
 </div>
 <div>
 <p class="cap">Surgical: checked unique-anchor replacement</p>
-<pre><code><span class="out">&lt;&lt;&lt;OLD
+<pre data-example="fragment" data-needs="lcode repair OLD/NEW unique-anchor replacement block format"><code><span class="out">&lt;&lt;&lt;OLD
   for (let i = 0; i + windowSize &lt; samples.length; i++) {
 ===
   for (let i = 0; i + windowSize &lt;= samples.length; i++) {
@@ -490,7 +490,7 @@ Worker B (OS child 2) ─┘    on central fleet host
 
 <h2 id="deck-and-airgap">4. Monitor live Unified Memory from the control deck — or lock the client inside a kernel airgap</h2>
 <p><span class="badge b-works">Works today</span></p>
-<p>CLI flags work well inside scripts, yet when multiple laptops and a Linux build machine are firing concurrent worker bursts at the central host, you want live Unified Memory pressure (<code>Wired</code>, <code>Active</code>, <code>Compressed</code>, <code>Reclaimable</code>), connected SSH tunnel peers, and repair rescue rates on one screen. Running <code>lcode server open</code> launches a zero-dependency native Hey web control deck bound strictly to <code>127.0.0.1</code>:</p>
+<p>CLI flags work well inside scripts, yet when multiple laptops and a Linux build machine are firing concurrent worker bursts at the central host, you'll want live Unified Memory pressure (<code>Wired</code>, <code>Active</code>, <code>Compressed</code>, <code>Reclaimable</code>), connected SSH tunnel peers, and repair rescue rates on one screen. Running <code>lcode server open</code> launches a zero-dependency native Hey web control deck bound strictly to <code>127.0.0.1</code>, so it's never reachable off loopback:</p>
 <ul>
 <li><strong>Live Fleet &amp; KV Headroom Tuner:</strong> load or unload model tiers with one click, switch between default co-resident mode, worker-only mode, and on-demand heavyweight swap, flush the hot RAM prefix cache, and preview how context-length or concurrency changes affect the Metal GPU working-set budget before applying them.</li>
 <li><strong>Interactive Routing &amp; Benchmark Sandbox:</strong> run side-by-side comparisons across <code>direct</code>, <code>delegate</code>, and the built-in <code>moving_average.mjs</code> checked-edit repair sandbox from your browser, watching live NDJSON throughput stream in real time with an instant <code>Stop</code> (<code>SIGTERM</code>, termination signal) button.</li>
@@ -533,7 +533,7 @@ Worker B (OS child 2) ─┘    on central fleet host
 
 <h2 id="calibration">5. Why does one giant dense checkpoint lose to a sparse MoE planner plus speculative non-reasoning workers?</h2>
 <p><span class="badge b-works">Works today</span></p>
-<p>When you first provision a <code>256 GiB</code> Apple Silicon host, the tempting move is to load one giant 400B-class 4-bit dense checkpoint across nearly the entire GPU. Benchmarking that setup against co-resident sparse MoE and speculative dense tiers exposed two hard physical walls<sup><a href="#n2">2</a></sup>.</p>
+<p>When you first provision a <code>256 GiB</code> Apple Silicon host, it's tempting to load one giant 400B-class 4-bit dense checkpoint across nearly the entire GPU. Benchmarking that setup against co-resident sparse MoE and speculative dense tiers showed why that doesn't hold up under real coding workloads<sup><a href="#n2">2</a></sup>.</p>
 
 <div class="puzzle">
 <p><strong>Quick check:</strong> Suppose a 400B-class 4-bit dense checkpoint fits just a dozen gibibytes below your host's static Metal GPU cap. What happens the moment you open a long repository context session on it?</p>
@@ -554,7 +554,7 @@ Worker B (OS child 2) ─┘    on central fleet host
 <text x="28" y="92" class="sm b">Giant Dense (400B-class)</text>
 <text x="28" y="108" class="xs">KV (Key-Value) OOM (Out Of Memory) on long ctx</text>
 <rect x="250" y="80" width="12" height="28" rx="4" class="bad"/>
-<text x="270" y="99" class="xs f-bad b">Bandwidth-bound crawl (Rejected)</text>
+<text x="270" y="99" class="xs f-bad b">Bandwidth-bound crawl (not chosen)</text>
 
 <text x="28" y="146" class="sm b">Mid-Size Worker (Standard)</text>
 <text x="28" y="162" class="xs">Token-by-token dense decode</text>
@@ -614,7 +614,7 @@ Worker B (OS child 2) ─┘    on central fleet host
 <p>One measurement trap bit us early when benchmarking co-resident engines: taking numbers immediately after a server restart severely under-reported Planner throughput because the speculative worker backend was still finishing background accelerator compilation. Waiting for warm steady state showed negligible co-residency overhead, and <code>lcode</code>'s hardware profile falls back automatically to standard in-process MLX decoding whenever optional speculative draft weights aren't installed on disk.</p>
 
 <h3>Turn off worker chain-of-thought when a real compiler grades the patch</h3>
-<p>Reasoning traces shine when the Planner is untangling a cross-file state bug or subtle concurrency hazard. On a bounded single-file worker edit, however, hidden chain-of-thought hurt both latency and patch discipline: the worker would spend over a thousand hidden tokens second-guessing edge cases outside its window and talk itself into refactoring neighboring functions. Running workers in non-reasoning mode (<code>--no-think</code>, verified against hidden-thought leaks by <code>lcode doctor</code>) lets the model emit the compact <code>&lt;&lt;&lt;OLD</code> replacement block immediately while the real compiler and <code>--test-cmd</code> grade whether the edit works.</p>
+<p>Reasoning traces shine when the Planner's untangling a cross-file state bug or subtle concurrency hazard. On a bounded single-file worker edit, though, hidden chain-of-thought hurt both latency and patch discipline: the worker'd spend over a thousand hidden tokens second-guessing edge cases outside its window and talk itself into refactoring neighboring functions. Running workers in non-reasoning mode (<code>--no-think</code>, verified against hidden-thought leaks by <code>lcode doctor</code>) lets the model emit the compact <code>&lt;&lt;&lt;OLD</code> replacement block right away while the real compiler and <code>--test-cmd</code> grade whether the edit actually works—so you're not waiting on prose speculation.</p>
 
 <h2 id="unseen-hey">6. What happens when a local model edits a language it never saw in pretraining?</h2>
 <p><span class="badge b-works">Works today</span></p>
@@ -627,7 +627,7 @@ Worker B (OS child 2) ─┘    on central fleet host
 <div class="split">
 <div>
 <p class="cap">Uncoached local model on unseen <code>.hey</code> (silent bug)</p>
-<pre><code><span class="out">fn collect_deltas(samples)
+<pre data-example="fragment" data-needs="counterexample showing uncoached model discarding persistent List return from push()"><code><span class="out">fn collect_deltas(samples)
   let result = []
   let i = 1
   while i &lt; len(samples)
@@ -640,7 +640,7 @@ end</span></code></pre>
 </div>
 <div>
 <p class="cap">Grounded via <code>lcode-hey repair</code> (verified on Turn 1)</p>
-<pre><code><span class="out">&lt;&lt;&lt;OLD
+<pre data-example="fragment" data-needs="lcode-hey repair OLD/NEW patch fixing persistent set result = push(result, delta)"><code><span class="out">&lt;&lt;&lt;OLD
     push(result, delta)
 ===
     set result = push(result, delta)
@@ -652,7 +652,7 @@ end</span></code></pre>
 </div>
 
 <h3>Surround the local worker with domain-specific neural coaches instead of retraining weights</h3>
-<p>General ACI tools (<code>view</code>, <code>grep-summary</code>, unique-anchor checked edits) prevent mechanical file corruption, yet they can't supply language invariants a checkpoint never saw during pretraining. Rather than fine-tuning hundreds of gigabytes of weights every time Hey's compiler evolves, we wrapped <code>lcode</code> with two lightweight pure-Hey <code>hey_ml</code> (Hey Machine Learning) neural coaches:</p>
+<p>General ACI tools (<code>view</code>, <code>grep-summary</code>, unique-anchor checked edits) prevent mechanical file corruption, yet they can't supply language invariants a checkpoint never saw during pretraining. Rather than fine-tuning hundreds of gigabytes of weights every time Hey's compiler evolves—which wouldn't survive the next compiler pass refactor anyway—we've wrapped <code>lcode</code> with two lightweight pure-Hey <code>hey_ml</code> (Hey Machine Learning) neural coaches so local workers don't have to guess Hey's rules:</p>
 
 <figure class="fig" aria-labelledby="f5-cap">
 <svg viewBox="0 0 900 325" role="img" aria-labelledby="f5-title f5-desc">
@@ -717,7 +717,7 @@ end</span></code></pre>
 
 <section class="notes" id="codebase-access" aria-labelledby="access-h">
 <h2 id="access-h">Find model profiles, training corpora, and benchmark harnesses in the codebase</h2>
-<p>Because specific open-weight checkpoints and Apple Silicon inference kernels move quickly — and host topology details belong inside repository configuration rather than public articles — exact training corpora, feature extractors, model profiles, and tuning parameters live in the private <code>lcode</code> and <code>hey_lcode_coach</code> codebases for developers with repository access:</p>
+<p>Because specific open-weight checkpoints and Apple Silicon inference kernels move quickly — and host topology details don't belong in public articles — you'll find exact training corpora, feature extractors, model profiles, and tuning parameters in the private <code>lcode</code> and <code>hey_lcode_coach</code> codebases if you've got repository access:</p>
 <ol>
 <li id="n1"><strong>Hardware &amp; Co-Resident Fleet Profiles (<code>lcode</code> repository):</strong> exact checkpoint identifiers, quantization levels, speculative draft-and-verify launcher settings, Metal GPU cap fractions, KV cache sizing, and pure-Hey CLI/SSH tunnel supervision modules (including the ongoing migration of remaining POSIX shell helpers to native Hey standard library calls).</li>
 <li id="n2"><strong>Serving-Engine Calibration &amp; Memory Math (<code>lcode</code> repository):</strong> reproducible warm steady-state benchmark scripts, multi-engine throughput and TTFT (Time To First Token) comparisons, parallel continuous-batching stress tests, and KV-cache memory formulas across <code>256 GiB</code> studio hosts and offline laptop fallbacks.</li>

@@ -26,37 +26,37 @@ module HeyDocsIndex
       {
         key: 'start',
         title: 'Start writing and building',
-        purpose: 'Pick the guide for your task. These are independent starting points, not prerequisites.',
+        purpose: "Pick the guide for your task — they're independent starting points, so you don't have to read them in order.",
       },
       {
         key: 'reference',
         title: 'Language and library reference',
-        purpose: 'Look up syntax, functions, modules and library operations.',
+        purpose: "Look up syntax, functions, modules, and library operations whenever you're checking an exact rule.",
       },
       {
         key: 'compiler',
         title: 'Compiler, String storage and performance',
-        purpose: 'Understand the architecture, memory representation and evidence behind performance claims.',
+        purpose: "See how the compiler works, how Strings live in memory, and why Hey's benchmark numbers hold up.",
       },
       {
         key: 'concurrency',
         title: 'Actors, parallel work and distribution',
-        purpose: 'Choose an ownership and execution model, then check its failure and delivery rules.',
+        purpose: "Choose an ownership and execution model, then check what happens when a node or actor doesn't survive.",
       },
       {
         key: 'build',
         title: 'Build, native integration and tools',
-        purpose: 'Find deployment paths, C interfaces, commands and platform constraints.',
+        purpose: "Find deployment paths, C interfaces, CLI commands, and what's supported on each platform.",
       },
       {
         key: 'decisions',
         title: 'Decision ledger',
-        purpose: 'Find the reasoning and recorded status behind a language or compiler decision.',
+        purpose: "Trace the reasoning and live status behind every language or compiler decision we've recorded.",
       },
       {
         key: 'history',
         title: 'Earlier essays · version-scoped',
-        purpose: 'Read these as design and implementation history. Their measurements and status belong to their original versions.',
+        purpose: "Read these as design and implementation history — their measurements belong to earlier snapshots, so don't treat them as current release receipts.",
       },
     ]
   end
@@ -120,21 +120,22 @@ module HeyDocsIndex
     return Bytes.decode(Binary.from_integers([b0, b1, b2, b3]), 'utf-8')
   end
 
+  private fn decode_named_entity(token)
+    let table = {
+      'amp': '&', 'lt': '<', 'gt': '>', 'quot': '"', 'apos': "'",
+      'times': '×', 'ndash': '–', 'mdash': '—', 'rarr': '→', 'larr': '←',
+      'nbsp': ' ', 'middot': '·', 'hellip': '…', 'le': '≤', 'ge': '≥', 'ne': '≠', 'plusmn': '±'
+    }
+    if has?(table, token)
+      return {ok: true, text: get(table, token)}
+    end
+    return {ok: false, text: ''}
+  end
+
   private fn decode_entity(token)
-    if token == 'amp'
-      return {ok: true, text: '&'}
-    end
-    if token == 'lt'
-      return {ok: true, text: '<'}
-    end
-    if token == 'gt'
-      return {ok: true, text: '>'}
-    end
-    if token == 'quot'
-      return {ok: true, text: '"'}
-    end
-    if token == 'apos'
-      return {ok: true, text: "'"}
+    let named = HeyDocsIndex.decode_named_entity(token)
+    if named.ok
+      return named
     end
     if len(token) >= 2 and Text.byte_at(token, 0) == 35
       let first = Text.byte_at(token, 1)
@@ -400,22 +401,68 @@ module HeyDocsIndex
     return Text.slice(value, i, n - i)
   end
 
+  private fn strip_badge_spans(html)
+    let out = ''
+    let cursor = 0
+    let lower = Text.lower(html)
+    let n = len(html)
+    while cursor < n
+      let sp = HeyDocsIndex.find_from(lower, '<span', cursor)
+      if sp < 0
+        return out + Text.slice(html, cursor, n - cursor)
+      end
+      let gt_pos = HeyDocsIndex.find_from(lower, '>', sp)
+      let close_sp = -1
+      let open_tag = ''
+      if gt_pos >= 0
+        set close_sp = HeyDocsIndex.find_from(lower, '</span>', gt_pos + 1)
+        set open_tag = Text.slice(lower, sp, gt_pos - sp + 1)
+      end
+      if close_sp >= 0 and (Text.contains?(open_tag, 'badge') or Text.contains?(open_tag, 'pill') or Text.contains?(open_tag, 'status'))
+        set out = out + Text.slice(html, cursor, sp - cursor)
+        set cursor = close_sp + 7
+      else
+        set out = out + Text.slice(html, cursor, (sp - cursor) + 5)
+        set cursor = sp + 5
+      end
+    end
+    return out
+  end
+
   private fn strip_heading_status_suffix(value)
-    let wt = Text.find(value, ' Works today')
-    if wt >= 0
-      return Text.slice(value, 0, wt)
+    if Text.ends_with?(value, ' Works today')
+      return Text.slice(value, 0, len(value) - len(' Works today'))
+    end
+    if Text.ends_with?(value, ' works today') and !Text.ends_with?(value, 'what works today') and !Text.ends_with?(value, 'What works today')
+      return Text.slice(value, 0, len(value) - len(' works today'))
     end
     if Text.ends_with?(value, ' Partly works')
       return Text.slice(value, 0, len(value) - len(' Partly works'))
     end
+    if Text.ends_with?(value, ' partly works') and !Text.ends_with?(value, 'What partly works') and !Text.ends_with?(value, 'what partly works')
+      return Text.slice(value, 0, len(value) - len(' partly works'))
+    end
     if Text.ends_with?(value, ' Decided, coming')
       return Text.slice(value, 0, len(value) - len(' Decided, coming'))
+    end
+    if Text.ends_with?(value, ' Decided and coming')
+      return Text.slice(value, 0, len(value) - len(' Decided and coming'))
+    end
+    if Text.ends_with?(value, ' decided and coming') and !Text.ends_with?(value, 'is decided and coming') and !Text.ends_with?(value, 'what\'s decided and coming')
+      return Text.slice(value, 0, len(value) - len(' decided and coming'))
+    end
+    if Text.ends_with?(value, ' Proposed')
+      return Text.slice(value, 0, len(value) - len(' Proposed'))
+    end
+    if Text.ends_with?(value, ' proposed') and !Text.ends_with?(value, 'what\'s proposed')
+      return Text.slice(value, 0, len(value) - len(' proposed'))
     end
     return value
   end
 
   fn plain(html)
-    let stripped = HeyDocsIndex.strip_tags(html)
+    let no_badges = HeyDocsIndex.strip_badge_spans(html)
+    let stripped = HeyDocsIndex.strip_tags(no_badges)
     let unescaped = HeyDocsIndex.unescape_html(stripped)
     let normalized = HeyDocsIndex.collapse_ascii_ws_and_strip(unescaped)
     let without_num = HeyDocsIndex.strip_heading_number_prefix(normalized)

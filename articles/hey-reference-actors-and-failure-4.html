@@ -2,16 +2,17 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="article-date" content="2026-10">
+<meta name="article-date" content="2026-12">
 <meta name="hey-docs-group" content="concurrency">
 <meta name="hey-docs-title" content="Actors and failure">
 <meta name="hey-docs-purpose" content="Give state an owner and understand requests, I/O waits, supervision and failure.">
 <meta name="hey-docs-rank" content="13">
 <meta name="article-bucket" content="reference">
 <meta name="article-index-rank" content="04">
-<meta name="article-index-desc" content="Actors, asking and answering, links, monitors, supervisors, the scheduler, and how one failure stays contained.">
+<meta name="article-index-desc" content="Actors, compound state updates, asking and answering, non-blocking await, links, monitors, pooled supervisors, mailbox ceilings, and how one failure stays contained.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="description" content="Hey actors from the first counter to supervision trees: declare, spawn, send, ask, await, link, monitor and supervise; how a failure ends only the actor that caused it; how the scheduler runs a million actors on a few threads; and what is decided next. Every sample compiled and run.">
+<meta name="description" content="Hey actors from your first counter to pooled supervision trees: declare, spawn, send, ask, await, link, monitor, mailbox_ceiling and supervise; how a failure ends only the actor that caused it; and how 1,000,000 actors fit in 169 MiB on a handful of threads.">
+<meta name="article-desc" content="Give long-lived state one actor owner, drop locks from your code, contain crashes inside a single turn, and scale supervision trees across a shared worker pool.">
 <meta name="article-index-title" content="Reference 4: Hey actors and failure">
 <title>Hey actors and failure</title>
 <style>
@@ -25,73 +26,73 @@
 --link:#93b4ff;--acc:#93b4ff;--acc-bg:#1d2843;--good:#82d69c;--good-bg:#183024;--warn:#efc56a;--warn-bg:#382d17;--bad:#ff958a;--bad-bg:#3a1e1b;--violet:#c9b3ff;--violet-bg:#2a2140;
 --code-bg:#1e1f25;--code-fg:#ececf0}
 *{box-sizing:border-box}
-html{scroll-behavior:smooth}
-body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.62 system-ui,-apple-system,"Segoe UI",sans-serif}
-.wrap{max-width:1000px;margin:0 auto;padding:1.4rem 16px 4rem}
+html{scroll-behavior:smooth;-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.62 system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:hidden}
+.wrap{max-width:960px;margin:0 auto;padding:1.4rem 16px 4rem}
 a{color:var(--link);text-underline-offset:.16em}
-h1{font-size:clamp(1.9rem,5vw,2.8rem);line-height:1.12;margin:.3rem 0 .8rem}
-h2{font-size:1.5rem;line-height:1.22;margin:3rem 0 .5rem;padding-top:.6rem;border-top:1px solid var(--line)}
-h3{font-size:1.12rem;margin:1.8rem 0 .4rem}
-p,li{max-width:76ch}
+h1{font-size:clamp(1.9rem,5vw,2.75rem);line-height:1.12;margin:.3rem 0 .8rem}
+h2{font-size:1.48rem;line-height:1.22;margin:2.8rem 0 .55rem;padding-top:.6rem;border-top:1px solid var(--line)}
+h3{font-size:1.12rem;margin:1.7rem 0 .4rem}
+p,li{max-width:74ch}
 .eyebrow{color:var(--muted);font-size:.88rem;margin:0}
-.lede{font-size:1.16rem;max-width:68ch}
-.summary{background:var(--acc-bg);border-left:5px solid var(--acc);border-radius:8px;padding:.75rem 1rem;margin:.6rem 0 1rem}
-.summary strong:first-child{display:block;font-size:.78rem;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin-bottom:.15rem}
-code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.88em;overflow-wrap:anywhere}
-pre{background:var(--code-bg);color:var(--code-fg);border:1px solid var(--line);border-radius:8px;padding:.85rem 1rem;overflow-x:auto;line-height:1.45;font-size:.9rem}
-pre code{overflow-wrap:normal}
+.lede{font-size:1.15rem;max-width:68ch;color:var(--mid)}
+.summary{background:var(--acc-bg);border-left:5px solid var(--acc);border-radius:8px;padding:.8rem 1.05rem;margin:.7rem 0 1.1rem}
+.summary strong:first-child{display:block;font-size:.78rem;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin-bottom:.2rem}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.88em;background:var(--code-bg);color:var(--code-fg);padding:.08em .3em;border-radius:4px;overflow-wrap:anywhere}
+pre{background:var(--code-bg);color:var(--code-fg);border:1px solid var(--line);border-radius:8px;padding:.85rem 1rem;overflow-x:auto;line-height:1.45;font-size:.89rem}
+pre code{background:transparent;padding:0;overflow-wrap:normal}
 pre.out{background:var(--surface);border-left:5px solid var(--good)}
 pre.out.failed{border-left-color:var(--bad)}
-.runlabel{font-size:.8rem;color:var(--muted);margin:-.4rem 0 .2rem;font-weight:600;letter-spacing:.03em;text-transform:uppercase}
+.runlabel{font-size:.78rem;color:var(--muted);margin:.6rem 0 .2rem;font-weight:700;letter-spacing:.03em;text-transform:uppercase}
 .note{background:var(--surface);border:1px solid var(--line);border-left:5px solid var(--acc);border-radius:8px;padding:.8rem 1.1rem;margin:1.1rem 0}
 .note.warn{border-left-color:var(--warn)}.note.good{border-left-color:var(--good)}.note.bad{border-left-color:var(--bad)}
 .note>p:first-child{margin-top:0}.note>p:last-child{margin-bottom:0}
 .puzzle{background:var(--violet-bg);border:1px dashed var(--violet);border-radius:8px;padding:.8rem 1.1rem;margin:1.1rem 0}
-details{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:.6rem 1rem;margin:1rem 0}
+details{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:.65rem 1rem;margin:1rem 0}
 summary{font-weight:700;cursor:pointer}
 details[open]>summary{margin-bottom:.6rem}
-.fig{margin:1.2rem 0 1.4rem;padding:.8rem;background:var(--surface);border:1px solid var(--line);border-radius:10px;overflow-x:auto}
-.fig svg{display:block;width:100%;height:auto;min-width:600px}
-.fig figcaption{color:var(--muted);font-size:.86rem;margin-top:.5rem}
+.fig{margin:1.2rem 0 1.45rem;padding:.85rem;background:var(--surface);border:1px solid var(--line);border-radius:12px}
+.fig svg{display:block;width:100%;max-width:430px;height:auto;margin:0 auto}
+.dual-svg{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:.85rem}
+.dual-svg svg{max-width:none;margin:0}
+.fig figcaption{color:var(--muted);font-size:.86rem;margin-top:.6rem;max-width:none}
 .scroll{overflow-x:auto}
-table{border-collapse:collapse;width:100%;font-size:.92rem;margin:.6rem 0}
-th,td{border:1px solid var(--line);padding:.45rem .6rem;text-align:left;vertical-align:top}
+table{border-collapse:collapse;width:100%;font-size:.91rem;margin:.6rem 0}
+th,td{border:1px solid var(--line);padding:.48rem .62rem;text-align:left;vertical-align:top}
 th{background:var(--surface2)}
-.badge{display:inline-block;padding:.02rem .45rem;border-radius:4px;font-size:.76rem;font-weight:700;border:1px solid currentColor;white-space:nowrap;vertical-align:.08em}
+.badge{display:inline-block;padding:.05rem .48rem;border-radius:999px;font-size:.75rem;font-weight:700;border:1px solid currentColor;white-space:nowrap;vertical-align:.06em}
 .b-works{background:var(--good-bg);color:var(--good)}
 .b-partly{background:var(--warn-bg);color:var(--warn)}
 .b-decided{background:var(--acc-bg);color:var(--acc)}
 .b-proposed{background:var(--violet-bg);color:var(--violet)}
-.b-removing{background:var(--bad-bg);color:var(--bad)}
-.legend span{margin-right:.5rem}
-.id{font-family:ui-monospace,Menlo,monospace;font-size:.75rem;color:var(--muted)}
+.legend span{margin-right:.45rem}
+nav.toc{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:.8rem 1.1rem;margin:1.1rem 0}
 nav.toc ol{columns:2;column-gap:2rem;padding-left:1.2rem;margin:.4rem 0}
-nav.toc li{break-inside:avoid;margin:.15rem 0}
+nav.toc li{break-inside:avoid;margin:.18rem 0}
 .youarehere{display:flex;flex-wrap:wrap;gap:.3rem;margin:.8rem 0 1.2rem;font-size:.8rem}
 .youarehere a,.youarehere span{padding:.15rem .5rem;border:1px solid var(--line);border-radius:999px;text-decoration:none;color:var(--muted);background:var(--surface)}
 .youarehere span.here{background:var(--acc);color:var(--bg);border-color:var(--acc);font-weight:700}
-/* SVG classes: every diagram colour comes from the tokens above, so light and dark both work */
-svg text{fill:var(--ink);font-family:system-ui,-apple-system,"Segoe UI",sans-serif;font-size:13px}
+svg text{fill:var(--ink);font-family:system-ui,-apple-system,"Segoe UI",sans-serif;font-size:13.5px}
+svg .mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px}
 svg .muted{fill:var(--muted)}
-svg .small{font-size:11px}
+svg .small{font-size:12px}
 svg .bold{font-weight:700}
 svg .box{fill:var(--surface);stroke:var(--line);stroke-width:1.5}
 svg .box2{fill:var(--surface2);stroke:var(--line);stroke-width:1.5}
-svg .acc{fill:var(--acc-bg);stroke:var(--acc);stroke-width:1.5}
-svg .good{fill:var(--good-bg);stroke:var(--good);stroke-width:1.5}
-svg .warn{fill:var(--warn-bg);stroke:var(--warn);stroke-width:1.5}
-svg .bad{fill:var(--bad-bg);stroke:var(--bad);stroke-width:1.5}
-svg .vio{fill:var(--violet-bg);stroke:var(--violet);stroke-width:1.5}
-svg .line{stroke:var(--mid);stroke-width:1.6;fill:none}
-svg .dash{stroke:var(--muted);stroke-width:1.4;fill:none;stroke-dasharray:5 4}
+svg .acc{fill:var(--acc-bg);stroke:var(--acc);stroke-width:1.6}
+svg .good{fill:var(--good-bg);stroke:var(--good);stroke-width:1.6}
+svg .warn{fill:var(--warn-bg);stroke:var(--warn);stroke-width:1.6}
+svg .bad{fill:var(--bad-bg);stroke:var(--bad);stroke-width:1.6}
+svg .vio{fill:var(--violet-bg);stroke:var(--violet);stroke-width:1.6}
+svg .line{stroke:var(--mid);stroke-width:1.7;fill:none}
+svg .dash{stroke:var(--muted);stroke-width:1.5;fill:none;stroke-dasharray:5 4}
 svg .badline{stroke:var(--bad);stroke-width:2;fill:none}
 svg .goodline{stroke:var(--good);stroke-width:2;fill:none}
 svg .accline{stroke:var(--acc);stroke-width:2;fill:none}
 svg .arrowhead{fill:var(--mid)}
 svg .t-good{fill:var(--good)}svg .t-bad{fill:var(--bad)}svg .t-acc{fill:var(--acc)}svg .t-warn{fill:var(--warn)}svg .t-vio{fill:var(--violet)}
-@media (max-width:700px){nav.toc ol{columns:1}body{font-size:16px}}
-
-.notes{margin-top:2.5rem;border-top:1px solid var(--line,#ddd);padding-top:.6rem;font-size:.88rem;color:var(--muted,#666)}
+@media (max-width:700px){nav.toc ol{columns:1}.fig{padding:.6rem}}
+.notes{margin-top:2.5rem;border-top:1px solid var(--line);padding-top:.6rem;font-size:.88rem;color:var(--muted)}
 .notes ol{padding-left:1.4rem}
 sup>a[href^="#n"]{text-decoration:none;font-size:.75em;padding:0 .1em}
 </style>
@@ -100,8 +101,8 @@ sup>a[href^="#n"]{text-decoration:none;font-size:.75em;padding:0 .1em}
 <body>
 <nav class="hey-docs-nav" aria-label="Hey documentation"><a href="hey-docs-index.html">← Hey docs index</a><span aria-hidden="true">·</span><a href="hey-guide-start-here-first-steps-1.html">Start here: First steps (Guide 1)</a></nav>
 <div class="wrap">
-<p class="eyebrow">Reference 4 of 11 · toolchain 0.99.610a</p>
-<h1>Actors and failure: give state an owner, and let failures stay small</h1>
+<p class="eyebrow">Reference 4 of 11 · toolchain 0.99.613a</p>
+<h1>Actors and failure: give state an owner, and let crashes stay small</h1>
 
 <nav class="youarehere" aria-label="Where this page sits in the Hey documentation">
 <a href="hey-docs-index.html">Index</a>
@@ -114,75 +115,36 @@ sup>a[href^="#n"]{text-decoration:none;font-size:.75em;padding:0 .1em}
 <a href="hey-reference-values-memory-and-strings-9.html">Reference 9: Memory</a>
 </nav>
 
-<p class="lede">Most programs have some state that has to live a long time: a counter, a cache, a connection, a game
-board. In Hey that state belongs to an <strong>actor</strong>, a small object with a private mailbox. Nobody else can
-touch its state; they can only send it messages. That one rule removes locks from your code, and it also decides
-what happens when something breaks: <strong>a failure ends the actor that had it, and nothing else</strong>.</p>
+<p class="lede">You've got state that has to outlive a single function call: a live visit counter, a shopping cart, an open socket, or a game room. The moment two callers touch that state at once, locks and shared variables start inviting race conditions. In Hey, you give that state to an <strong>actor</strong>—a tiny owner with a private mailbox. Nobody else can read or mutate its fields; callers send immutable messages, and if a handler crashes, <strong>only that actor stops</strong>.</p>
 
-<div class="summary"><strong>On one screen</strong>
-Actors, sending, asking with a timeout, links, monitors and supervisors all <span class="badge b-works">Works today</span>.
-A <code>fail</code> or runtime error inside an actor ends that actor only, and the actors that care are told.<sup><a href="#n1">1</a></sup>
-An actor finishes one message before it starts the next, so its state never races. Thousands of actors run on a few
-threads. Not sure an actor is the right tool? <a href="hey-reference-workers-jobs-streams-5.html#choose">Actor, worker pool, Job, stream or a plain function</a> answers that, with measured costs.</div>
+<div class="summary"><strong>What you can do by the end of this page</strong>
+Declare stateful actors with <code>set count += 1</code>, request replies with explicit timeouts via <code>Actor.call</code>, wait on sockets or pipes inside an actor with <code>await</code> without tying up a thread, cap runaway queues with <code>mailbox_ceiling</code>, and build pooled <code>supervise</code> trees—all <span class="badge b-works">works today</span> in <code>0.99.613a</code>.<sup><a href="#n1">1</a></sup> Not sure you need stateful ownership? Check <a href="hey-reference-workers-jobs-streams-5.html#choose">Actor, worker pool, Job, stream, or plain function?</a> first.</div>
 
-<p class="legend">Badges: <span class="badge b-works">Works today</span> compiled and run by the documentation test on 0.99.610a. <span class="badge b-decided">Decided, coming</span> ruled and part of the language, not in a released build yet. <span class="badge b-proposed">Proposed</span> not ruled.</p>
+<p class="legend">Status chips: <span class="badge b-works">works today</span> compiled and verified by the documentation check on <code>0.99.613a</code>. <span class="badge b-decided">decided and coming</span> ruled for the next release, not in this binary yet. <span class="badge b-proposed">proposed</span> under design.</p>
 
-<nav class="toc" aria-label="Contents"><ol>
-<li><a href="#owner">Give state an owner</a></li>
-<li><a href="#words">The actor words</a></li>
-<li><a href="#ask">Asking and answering</a></li>
-<li><a href="#await">Waiting for I/O inside an actor</a></li>
-<li><a href="#watch">Links, monitors, supervisors</a></li>
-<li><a href="#failfast">Fail fast, Erlang style</a></li>
-<li><a href="#runs">How it runs</a></li>
-<li><a href="#messages">What a message costs</a></li>
-<li><a href="#next">Decided and proposed</a></li>
-<li><a href="#sources">Sources and read next</a></li>
+<nav class="toc" aria-label="Contents"><strong>Questions this page answers</strong><ol>
+<li><a href="#owner">How do I update shared state without a lock?</a></li>
+<li><a href="#words">Which actor keywords and builtins do I write?</a></li>
+<li><a href="#ask">How do I ask an actor for a reply—and why is a timeout "unknown"?</a></li>
+<li><a href="#await">How does an actor wait for Input/Output (<code>I/O</code>) without holding a thread?</a></li>
+<li><a href="#watch">When do I link, monitor, or supervise?</a></li>
+<li><a href="#failfast">What stops when code crashes or overflows its stack?</a></li>
+<li><a href="#runs">How do a million actors share a few Central Processing Unit (<code>CPU</code>) threads?</a></li>
+<li><a href="#messages">What does sending a message cost today vs next?</a></li>
+<li><a href="#next">What happens when senders outrun a mailbox or a turn runs long?</a></li>
+<li><a href="#sources">Where do these numbers and rulings come from?</a></li>
 </ol></nav>
 
-<h2 id="owner" data-doc-purpose="Decide when persistent state needs an actor owner.">1. When state must live, give it an owner</h2>
+<h2 id="owner" data-doc-purpose="Decide when persistent state needs an actor owner.">1. How do I update shared state without a lock?</h2>
 
-<figure class="fig">
-<svg viewBox="0 0 760 230" role="img" aria-labelledby="d1t">
-<title id="d1t">Anatomy of an actor: senders drop messages into a mailbox; the actor takes one message at a time, runs one turn of its handler, and may update its private state or send messages.</title>
-<defs><marker id="ar1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="arrowhead"/></marker></defs>
-<rect x="10" y="40" width="110" height="36" rx="6" class="box"/><text x="65" y="63" text-anchor="middle">sender A</text>
-<rect x="10" y="100" width="110" height="36" rx="6" class="box"/><text x="65" y="123" text-anchor="middle">sender B</text>
-<rect x="10" y="160" width="110" height="36" rx="6" class="box"/><text x="65" y="183" text-anchor="middle">program</text>
-<path d="M120 58 L210 108" class="line" marker-end="url(#ar1)"/>
-<path d="M120 118 L210 118" class="line" marker-end="url(#ar1)"/>
-<path d="M120 178 L210 128" class="line" marker-end="url(#ar1)"/>
-<text x="165" y="40" text-anchor="middle" class="muted small">send target, msg</text>
-<rect x="215" y="20" width="530" height="200" rx="12" class="acc"/>
-<text x="230" y="42" class="bold">actor Counter</text>
-<rect x="230" y="88" width="150" height="60" rx="6" class="box"/>
-<text x="305" y="80" text-anchor="middle" class="small muted">mailbox (first in, first out)</text>
-<rect x="238" y="100" width="28" height="36" rx="3" class="box2"/><rect x="272" y="100" width="28" height="36" rx="3" class="box2"/><rect x="306" y="100" width="28" height="36" rx="3" class="box2"/>
-<text x="350" y="123" class="muted">…</text>
-<path d="M380 118 L440 118" class="line" marker-end="url(#ar1)"/>
-<text x="410" y="108" text-anchor="middle" class="small muted">one at a time</text>
-<rect x="445" y="80" width="140" height="76" rx="6" class="good"/>
-<text x="515" y="104" text-anchor="middle" class="bold">one turn</text>
-<text x="515" y="124" text-anchor="middle" class="small">receive message</text>
-<text x="515" y="140" text-anchor="middle" class="small">… handler runs …</text>
-<rect x="605" y="80" width="125" height="76" rx="6" class="warn"/>
-<text x="667" y="104" text-anchor="middle" class="bold">private state</text>
-<text x="667" y="124" text-anchor="middle" class="small">state count = 0</text>
-<text x="667" y="140" text-anchor="middle" class="small">set count = …</text>
-<path d="M585 118 L603 118" class="line"/>
-<text x="480" y="195" text-anchor="middle" class="small muted">Only this actor's turns can read or change its state. No locks: there is never a second turn running at once.</text>
-</svg>
-<figcaption>Figure 1. An actor is a mailbox, a private state and a handler. Each message gets one <em>turn</em>: one run of
-the handler, start to finish.</figcaption>
-</figure>
+<p>Save these nineteen lines and run them. You'll spawn an actor, drop two <code>'increment'</code> messages into its First-In, First-Out (<code>FIFO</code>) mailbox, and get deterministic counts with zero mutexes:</p>
 
-<p>This is a whole program. The actor counts how many times it was told <code>'increment'</code>.</p>
 <p class="runlabel">counter.hey</p><pre data-example="runnable" data-file="counter.hey"><code>actor Counter(label)
   state count = 0
   receive message
 
   if message == &#39;increment&#39;
-    set count = count + 1
+    set count += 1
     says label + &#39;=&#39; + count
   elsif message == &#39;stop&#39;
     exit
@@ -196,53 +158,79 @@ program
   send counter, &#39;stop&#39;
   join counter
 end</code></pre>
-<p class="runlabel">Run it (exact command and output)</p><pre data-example="runnable" class="out"><code>$ hey counter.hey
+<p class="runlabel">What you'll see</p><pre data-example="runnable" class="out"><code>$ hey counter.hey
 visits=1
 visits=2
 $ echo $?
 0</code></pre>
 
-<p>Read it top to bottom. <code>actor Counter(label)</code> declares the kind of actor and its start argument.
-<code>state count = 0</code> is a slot only this actor can see. <code>receive message</code> names the incoming
-message; everything after it is the handler, which runs once per message. <code>set</code> changes a state slot.
-In the program, <code>spawn</code> starts one actor and gives back a handle, <code>send</code> puts a message in its
-mailbox and returns at once, and <code>join</code> waits until the actor has exited.</p>
+<figure class="fig">
+<svg viewBox="0 0 320 398" role="img" aria-labelledby="d1t d1d">
+<title id="d1t">Anatomy of a Hey actor: mailbox, single-turn handler, and private state</title>
+<desc id="d1d">Multiple senders drop immutable messages like 'increment' into an actor's First-In First-Out (FIFO) mailbox without locks. One turn pops one message at a time and updates private state count += 1 with zero race conditions. Works today.</desc>
+<defs><marker id="ar1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="arrowhead"/></marker></defs>
+<rect x="6" y="6" width="308" height="386" rx="12" class="box2"/>
+<text x="16" y="29" class="bold">Actor Counter('visits')</text>
+<rect x="202" y="13" width="102" height="22" rx="11" class="good"/>
+<text x="253" y="28" text-anchor="middle" class="small bold t-good">works today</text>
 
-<div class="puzzle"><strong>Predict it.</strong> The program sends three messages and never waits between them. Can
-<code>visits=2</code> ever print before <code>visits=1</code>? No: one sender's messages to one actor arrive in the
-order they were sent, and the actor runs one turn at a time. Two <em>different</em> senders have no order between
-them.</div>
+<rect x="16" y="44" width="90" height="34" rx="6" class="box"/><text x="61" y="66" text-anchor="middle" class="small">sender A</text>
+<rect x="115" y="44" width="90" height="34" rx="6" class="box"/><text x="160" y="66" text-anchor="middle" class="small">sender B</text>
+<rect x="214" y="44" width="90" height="34" rx="6" class="box"/><text x="259" y="66" text-anchor="middle" class="small">program</text>
 
-<div class="note"><strong>Why <code>set count = count + 1</code> never loses an update.</strong> Reading <code>count</code>,
-adding one and writing it back looks like three steps that another thread could interleave with. It can't: only this
-actor can see <code>count</code>, and an actor handles one message at a time, on one thread. So the read-modify-write is
-atomic by construction, with no atomic instructions and no locks. That's also why Hey has no shared mutable variable
-between actors or jobs: a counter that many parties update lives in an actor, and each update is a message. The short
-form <code>set count += 1</code> means the same thing and applies only to actor state.
-<span class="badge b-decided">Decided, coming</span> (the <code>+=</code> spelling; the long form works today)</div>
+<path d="M61 78 L125 112" class="line" marker-end="url(#ar1)"/>
+<path d="M160 78 L160 112" class="line" marker-end="url(#ar1)"/>
+<path d="M259 78 L195 112" class="line" marker-end="url(#ar1)"/>
+<text x="160" y="103" text-anchor="middle" class="small muted mono">send counter, 'increment'</text>
 
-<h2 id="words" data-doc-purpose="Look up the actor operations and vocabulary.">2. The actor words</h2>
-<p>Every word below is part of the language; no import is needed. Status is for the compiled road
-(<code>hey file.hey</code> and <code>hey build</code>).</p>
+<rect x="18" y="116" width="284" height="76" rx="9" class="acc"/>
+<text x="28" y="138" class="bold">1. Mailbox (FIFO, lock-free)</text>
+<rect x="28" y="148" width="84" height="32" rx="5" class="box"/><text x="70" y="169" text-anchor="middle" class="mono">'increment'</text>
+<rect x="118" y="148" width="84" height="32" rx="5" class="box"/><text x="160" y="169" text-anchor="middle" class="mono">'increment'</text>
+<rect x="208" y="148" width="76" height="32" rx="5" class="box"/><text x="246" y="169" text-anchor="middle" class="mono">'stop'</text>
+
+<path d="M160 192 L160 218" class="line" marker-end="url(#ar1)"/>
+<text x="168" y="210" class="small muted">pops 1 message per turn</text>
+
+<rect x="18" y="222" width="284" height="76" rx="9" class="good"/>
+<text x="28" y="244" class="bold">2. One turn runs to completion</text>
+<text x="28" y="266" class="mono">receive message  # 'increment'</text>
+<text x="28" y="286" class="small t-good">Never two turns of this actor at once</text>
+
+<path d="M160 298 L160 322" class="line" marker-end="url(#ar1)"/>
+
+<rect x="18" y="324" width="284" height="56" rx="9" class="warn"/>
+<text x="28" y="346" class="bold">3. Private state (0 locks)</text>
+<text x="28" y="368" class="mono">state count = 0  -&gt;  set count += 1</text>
+</svg>
+<figcaption>Figure 1. Senders push immutable messages into a First-In, First-Out (<code>FIFO</code>) mailbox; the actor runs one turn from top to bottom before touching the next message (<span class="badge b-works">works today</span>).</figcaption>
+</figure>
+
+<p>Read <code>counter.hey</code> from top to bottom. <code>actor Counter(label)</code> names the actor kind and its startup argument. <code>state count = 0</code> creates a private slot nobody outside <code>Counter</code> can read. <code>receive message</code> sits at the top of the loop, binds one incoming message, and runs the body once per turn. In <code>program</code>, <code>spawn</code> creates an instance and returns its handle, <code>send</code> enqueues a message and returns right away, and <code>join</code> waits until that actor's done.</p>
+
+<div class="puzzle"><strong>What would you predict?</strong> <code>program</code> fires three <code>send</code> statements back to back without waiting. Could <code>visits=2</code> ever print before <code>visits=1</code>? No—it can't: messages from one sender to one actor always land in the order you sent them, and the actor finishes turn 1 before turn 2 begins. Messages from two <em>different</em> senders don't have a fixed order between them; they'll interleave in whichever order they reach the mailbox.</div>
+
+<div class="note"><strong>There are no dumb questions: why doesn't <code>set count += 1</code> lose updates under load?</strong><p>In a threaded language, reading <code>count</code>, adding <code>1</code>, and storing it back is three CPU steps another thread can slice right down the middle. Here, no other actor or thread can see <code>count</code>, and the scheduler never runs two turns of the same actor instance at the same time. Compound assignment (<code>set count += 1</code>, <code>-=</code>, <code>*=</code>, <code>/=</code>) <span class="badge b-works">works today</span> on actor <code>state</code> slots. Keep ordinary local variable updates written out as <code>set total = total + 1</code>—refusing compound <code>+=</code> on local <code>let</code> bindings (<a href="hey-decisions.html"><code>L-LAN-11</code></a>) is <span class="badge b-decided">decided and coming</span> so <code>+=</code> always signals persistent actor state.</p></div>
+
+<h2 id="words" data-doc-purpose="Look up the actor operations and vocabulary.">2. Which actor keywords and builtins do I write?</h2>
+<p>Every actor keyword below is built straight into Hey—no <code>import</code> needed—and compiles to native code through <code>hey file.hey</code> and <code>hey build</code>.</p>
 <div class="scroll"><table>
-<thead><tr><th>Write</th><th>What it does</th><th>Status</th></tr></thead>
+<thead><tr><th>What you write</th><th>What it does</th><th>Status</th></tr></thead>
 <tbody>
-<tr><td><code>actor Name(args) … receive msg … end</code></td><td>Declares an actor kind. Start arguments stay visible in every turn.</td><td><span class="badge b-works">Works today</span></td></tr>
-<tr><td><code>state name = expr</code></td><td>A private slot, set once when the actor starts. <code>set name = expr</code> changes it.</td><td><span class="badge b-works">Works today</span></td></tr>
-<tr><td><code>spawn Name(args)</code></td><td>Starts an actor, returns its handle. A prefix word like <code>await</code>.</td><td><span class="badge b-works">Works today</span></td></tr>
-<tr><td><code>send target, msg</code></td><td>Puts <code>msg</code> in the mailbox and returns at once. Messages are immutable values.</td><td><span class="badge b-works">Works today</span></td></tr>
-<tr><td><code>join actor</code> · <code>stop actor</code></td><td>Wait until it has exited · ask it to stop after its current turn.</td><td><span class="badge b-works">Works today</span></td></tr>
-<tr><td><code>exit</code></td><td>Inside an actor: end this actor normally. In the program block: end the program.</td><td><span class="badge b-works">Works today</span></td></tr>
-<tr><td><code>sleep ms</code></td><td>Pause this turn for <code>ms</code> milliseconds.</td><td><span class="badge b-works">Works today</span></td></tr>
-<tr><td><code>fail expr</code></td><td>Stop the current unit of work with <code>expr</code> as the reason (section 6).</td><td><span class="badge b-works">Works today</span></td></tr>
-<tr><td><code>spawn_named</code>, <code>supervise_named</code>, <code>actor_by_pid</code>, <code>actors()</code>, <code>send_pid</code>, <code>pid</code></td><td>Builtins: start with a registered name, look an actor up by its number (its <em>pid</em>, process id), list live actors, send to a pid.</td><td><span class="badge b-works">Works today</span></td></tr>
+<tr><td><code>actor Name(args) … receive msg … end</code></td><td>Declares an actor kind. Startup arguments stay in scope on every turn.</td><td><span class="badge b-works">works today</span></td></tr>
+<tr><td><code>state name = expr</code></td><td>Declares a private state slot initialized once at spawn. Update it with <code>set name = expr</code> or <code>set name += expr</code>.</td><td><span class="badge b-works">works today</span></td></tr>
+<tr><td><code>spawn Name(args)</code> · <code>spawn Name(args, mailbox_ceiling: n)</code></td><td>Starts a pooled actor and returns its handle, with an optional hard mailbox limit (default <code>1,048,576</code>).</td><td><span class="badge b-works">works today</span></td></tr>
+<tr><td><code>send target, msg</code></td><td>Drops immutable <code>msg</code> into <code>target</code>'s mailbox and returns immediately.</td><td><span class="badge b-works">works today</span></td></tr>
+<tr><td><code>await handles, timeout_ms, tag</code></td><td>Registers I/O handles on the runtime poller and ends the current turn; readiness arrives later as <code>{kind: 'io_completion', tag: …}</code>.</td><td><span class="badge b-works">works today</span></td></tr>
+<tr><td><code>join actor</code> · <code>stop actor</code></td><td>Waits until the actor exits · asks it to stop cleanly after its current turn.</td><td><span class="badge b-works">works today</span></td></tr>
+<tr><td><code>exit</code> · <code>fail expr</code></td><td><code>exit</code> ends this actor normally; <code>fail expr</code> aborts this turn and stops this actor with <code>expr</code> as the error reason.</td><td><span class="badge b-works">works today</span></td></tr>
+<tr><td><code>sleep ms</code></td><td>Parks this actor's fiber for <code>ms</code> milliseconds without blocking its worker thread.</td><td><span class="badge b-works">works today</span></td></tr>
+<tr><td><code>supervise Child(args) max N</code></td><td>Runs a pooled <code>one_for_one</code> supervisor that restarts <code>Child</code> up to <code>N</code> times per window.</td><td><span class="badge b-works">works today</span></td></tr>
+<tr><td><code>spawn_named</code>, <code>supervise_named</code>, <code>actor_by_pid</code>, <code>actors()</code>, <code>send_pid</code>, <code>pid</code>, <code>actor_info</code></td><td>Register by name, look up by numeric process identifier (<code>pid</code>), list live actors, or inspect links and supervisor counters.</td><td><span class="badge b-works">works today</span></td></tr>
 </tbody></table></div>
 
-<h2 id="ask" data-doc-purpose="Understand request replies, timeouts and uncertain outcomes.">3. Asking and answering, and why a timeout means "unknown"</h2>
-<p><code>send</code> never waits for an answer. When ordinary code (not another actor) needs one, use
-<code>Actor.call(target, body, timeout_ms)</code> from <code>stdlib:Actor</code>. The actor receives
-<code>{kind: 'actor_call', body: …, reply_id: …}</code> in normal mailbox order and answers with
-<code>Actor.reply(reply_id, value)</code>. <span class="badge b-works">Works today</span></p>
+<h2 id="ask" data-doc-purpose="Understand request replies, timeouts and uncertain outcomes.">3. How do I ask an actor for a reply—and why is a timeout "unknown"?</h2>
+<p><code>send</code> is fire-and-forget; it doesn't wait around for an answer. When non-actor code (such as <code>program</code>, a Command-Line Interface (<code>CLI</code>) command, or a web route) needs an answer back, import <code>stdlib:Actor</code> and call <code>Actor.call(target, body, timeout_ms)</code>. Your actor receives <code>{kind: 'actor_call', body: …, reply_id: …}</code> in ordinary mailbox order and answers with <code>Actor.reply(msg.reply_id, value)</code>. <span class="badge b-works">works today</span></p>
 <p class="runlabel">ask.hey</p><pre data-example="runnable" data-file="ask.hey"><code>import &#39;stdlib:Actor&#39;
 
 actor Bank
@@ -264,32 +252,19 @@ program
   says again.value
   stop bank
 end</code></pre>
-<p class="runlabel">Run it (exact command and output)</p><pre data-example="runnable" class="out"><code>$ hey ask.hey
+<p class="runlabel">What you'll see</p><pre data-example="runnable" class="out"><code>$ hey ask.hey
 true
 70
 65
 $ echo $?
 0</code></pre>
-<p><code>Actor.call</code> returns a Result (a record with <code>ok</code>, <code>value</code>, <code>code</code> and
-<code>error</code>). The rules that matter:</p>
-<ul>
-<li><strong>A timeout means the outcome is unknown.</strong> <code>actor_call_timeout</code> removes the waiter, not the
-request. The bank may already have taken the money, or may take it later. Hey never retries for you; use a request id
-your application can check.</li>
-<li>Only ordinary callers may wait. A call made from inside an actor returns <code>actor_call_from_actor</code>
-immediately, so actor turns never block each other (actors talk to actors with <code>send</code>).</li>
-<li>At most 1,024 calls can be waiting at once; the next gets <code>actor_call_overloaded</code>. An unknown or stopped
-target gives <code>actor_unavailable</code>; a timeout outside 1 to 3,600,000 ms gives <code>invalid_timeout</code>.</li>
-<li>Only the first reply from the target counts. Late or duplicate replies return <code>false</code>.</li>
-</ul>
 
-<h2 id="await" data-doc-purpose="Wait for I/O while keeping actor ownership explicit.">4. Waiting for I/O inside an actor with <code>await</code></h2>
-<p>A turn must not sit on a blocking read; it would hold one of the few scheduler threads. Instead, inside an actor,
-<code>await handles, timeout_ms, tag</code> registers the handles with the runtime's one I/O reactor (kqueue on macOS,
-epoll on Linux, poll as a fallback) and <strong>ends the turn</strong>. When a handle is ready, the actor gets an
-ordinary message with <code>kind: 'io_completion'</code> and your <code>tag</code>.
- Because the turn has ended, the actor is free: it doesn't start its next message early (an actor never runs two handlers at once), but it isn't holding a thread either. There's no <code>await</code> that hands back a value in the middle of a handler, so one actor can never sit waiting on another.<sup><a href="#n6">6</a></sup> <span class="badge b-decided">Decided, coming</span> The runtime side works today; the current build's parser refuses the statement.</p>
-<p class="runlabel">await_actor.hey</p><pre data-example="decided-coming" data-file="await_actor.hey"><code>import &#39;stdlib:Files&#39;
+<div class="note warn"><strong>Watch out: a timeout means "unknown", never "it didn't happen".</strong><p><code>Actor.call</code> returns a <code>Result</code> record (<code>ok</code>, <code>value</code>, <code>code</code>, <code>error</code>). When a call times out with <code>actor_call_timeout</code>, the caller stops waiting, <em>not</em> the message in the mailbox—<code>Bank</code> may already have subtracted <code>30</code> or may process it two milliseconds later. Carry an idempotency key if you plan to retry. Also remember: calling <code>Actor.call</code> <em>from inside another actor</em> immediately returns <code>actor_call_from_actor</code> so two actors can never deadlock waiting on each other. Actors talk to actors with <code>send</code>. (Up to 1,024 calls can wait concurrently before returning <code>actor_call_overloaded</code>; timeouts must be <code>1..3_600_000</code> ms.)</p></div>
+
+<h2 id="await" data-doc-purpose="Wait for I/O while keeping actor ownership explicit.">4. How does an actor wait for I/O without holding a thread?</h2>
+<p>If an actor blocked inside a socket read, it would tie up one of the few CPU worker threads. Instead, end the branch with <code>await handles, timeout_ms, tag</code>. That statement hands your handles to Hey's single event poller (<code>kqueue</code> on macOS, <code>epoll</code> on Linux, <code>poll</code> fallback) and <strong>finishes the current turn immediately</strong>.<sup><a href="#n6">6</a></sup> When bytes arrive—or the timeout expires—the poller drops a regular <code>{kind: 'io_completion', tag: …}</code> message into your mailbox. <span class="badge b-works">works today</span></p>
+
+<p class="runlabel">await_actor.hey</p><pre data-example="runnable" data-file="await_actor.hey"><code>import &#39;stdlib:Files&#39;
 import &#39;stdlib:Io&#39;
 import &#39;stdlib:Pipes&#39;
 
@@ -319,7 +294,6 @@ program
   let writer = created.value.writer
   let sink = spawn await_sink
   let worker = spawn await_reader(reader, sink)
-  says actor_info(worker).pooled
   send worker, {kind: &#39;start&#39;}
   let wrote = writer.write_all(&#39;ping&#39;)
   join worker
@@ -327,27 +301,23 @@ program
   let writer_closed = writer.close()
   let reader_closed = reader.close()
 end</code></pre>
-<p class="runlabel">Run it (the output it will give)</p><pre data-example="decided-coming" class="out"><code>$ hey await_actor.hey
+<p class="runlabel">What you'll see</p><pre data-example="runnable" class="out"><code>$ hey await_actor.hey
 true
 true
 true
-true</code></pre>
-<p>Until then, <code>Io.select_async</code> from <code>stdlib:Io</code> delivers the same tagged completion message to an actor.</p>
+$ echo $?
+0</code></pre>
 
+<div class="note good"><strong>Do this when handing a socket to a child actor.</strong><p>Put <code>await</code> as the <em>last</em> statement of its branch—the compiler refuses any statement right after <code>await</code> in the same block because the turn ends there—and use <code>Io.transfer(handle, child_actor)</code> from <code>stdlib:Io</code> (<span class="badge b-works">works today</span>) when an acceptor hands a live Transmission Control Protocol (<code>TCP</code>) or Transport Layer Security (<code>TLS</code>) socket to a per-connection actor so socket ownership stays single-owner.</p></div>
 
-<h2 id="watch" data-doc-purpose="Compare links, monitors and supervision.">5. Links, monitors and supervisors</h2>
-<p>Three ways for one actor to care about another:</p>
+<h2 id="watch" data-doc-purpose="Compare links, monitors and supervision.">5. When do I link, monitor, or supervise?</h2>
+<p>You have three ways to wire one actor's lifecycle to another's, all <span class="badge b-works">works today</span>:</p>
 <ul>
-<li><strong>Link</strong> <code>link(a, b)</code>: the two share a fate. When one exits, the runtime stops
-its partner too, with the exit reason <code>linked_exit</code> (Erlang's link rule). Use a link when two actors are
-useless without each other.</li>
-<li><strong>Monitor</strong> <code>monitor(a)</code> or <code>monitor_to(watcher, a)</code>: one-way watching. When
-<code>a</code> exits, the monitor records (or delivers to <code>watcher</code>) the event and the reason. You can read it
-with <code>monitor_info</code>.</li>
-<li><strong>Supervisor</strong> <code>supervise Child max N</code>: a parent that restarts its child from the same
-start arguments when the child exits.</li>
+<li><strong><code>link(a, b)</code> — die together:</strong> when either actor exits, the runtime stops its partner with reason <code>linked_exit</code>. Reach for links when two actors make no sense alone.</li>
+<li><strong><code>monitor(a)</code> or <code>monitor_to(watcher, a)</code> — watch from a safe distance:</strong> one-way observation. When <code>a</code> stops, your monitor records (or delivers to <code>watcher</code>) the exit event and reason without killing the observer.</li>
+<li><strong><code>supervise Child(args) max N</code> — restart fresh:</strong> spawns a pooled parent actor that watches <code>Child</code> and restarts it from clean initial arguments up to <code>N</code> times inside its restart window.</li>
 </ul>
-<p> <span class="badge b-works">Works today</span></p>
+
 <p class="runlabel">links_and_monitors.hey</p><pre data-example="runnable" data-file="links_and_monitors.hey"><code># Demonstrates explicit link metadata and monitor exit observation.
 
 actor worker(label)
@@ -376,7 +346,7 @@ program
   stop right
   join left
 end</code></pre>
-<p class="runlabel">Run it (exact command and output)</p><pre data-example="runnable" class="out"><code>$ hey links_and_monitors.hey
+<p class="runlabel">What you'll see</p><pre data-example="runnable" class="out"><code>$ hey links_and_monitors.hey
 true
 1
 monitoring
@@ -384,9 +354,8 @@ exit
 exit
 $ echo $?
 0</code></pre>
-<p><code>actor_info(a)</code> reports <code>linked_pids</code>, and for supervisors <code>strategy</code>,
-<code>max_restarts</code>, <code>restarts</code>, <code>child_pid</code>, <code>last_event</code> and
-<code>last_reason</code>. A monitor can deliver its notice as a message to a watcher actor:</p>
+
+<p>Want exit notices delivered straight into an actor's mailbox instead of polling <code>monitor_info</code>? Use <code>monitor_to(watcher, target)</code>:</p>
 <p class="runlabel">monitor_to.hey</p><pre data-example="runnable" data-file="monitor_to.hey"><code>actor watcher
   receive msg
   says msg.event
@@ -411,7 +380,7 @@ program
   let info = monitor_info(mon)
   says info.delivered
 end</code></pre>
-<p class="runlabel">Run it (exact command and output)</p><pre data-example="runnable" class="out"><code>$ hey monitor_to.hey
+<p class="runlabel">What you'll see</p><pre data-example="runnable" class="out"><code>$ hey monitor_to.hey
 monitoring
 exit
 exit
@@ -420,30 +389,45 @@ true
 $ echo $?
 0</code></pre>
 
+<p>Supervisors also run on Hey's <code>M:N</code> scheduler—multiplexing many green actors onto fewer Operating System (<code>OS</code>) threads—so watching a tree of children never burns an <code>OS</code> thread per supervisor:</p>
 <figure class="fig">
-<svg viewBox="0 0 760 250" role="img" aria-labelledby="d4t">
-<title id="d4t">Supervisor tree: a supervisor watches a child; when the child exits it restarts it and counts the restart; too many restarts in a short window ends the supervisor itself, which its own parent then sees.</title>
+<svg viewBox="0 0 320 386" role="img" aria-labelledby="d4t d4d">
+<title id="d4t">Pooled supervisor tree restarting a crashed child with restart-intensity bounds</title>
+<desc id="d4d">Parent or program spawns supervise once max 3 on the shared worker pool (works today). When old child pid 2 exits, its monitor notifies the supervisor, which spawns fresh child pid 3 and increments restarts to 1. Exceeding max 3 restarts in 5 seconds stops the supervisor cleanly without killing the OS process.</desc>
 <defs><marker id="ar4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="arrowhead"/></marker></defs>
-<rect x="290" y="10" width="180" height="44" rx="8" class="box2"/><text x="380" y="37" text-anchor="middle">your program or a parent</text>
-<path d="M380 54 L380 84" class="line" marker-end="url(#ar4)"/>
-<rect x="270" y="86" width="220" height="56" rx="8" class="acc"/>
-<text x="380" y="108" text-anchor="middle" class="bold">supervise once max 3</text>
-<text x="380" y="128" text-anchor="middle" class="small">strategy one_for_one · restarts: 1</text>
-<path d="M380 142 L380 176" class="line" marker-end="url(#ar4)"/>
-<rect x="300" y="178" width="160" height="44" rx="8" class="good"/><text x="380" y="205" text-anchor="middle">child (new pid)</text>
-<rect x="520" y="178" width="160" height="44" rx="8" class="bad"/><text x="600" y="198" text-anchor="middle">old child</text><text x="600" y="214" text-anchor="middle" class="small">exited</text>
-<path d="M520 200 Q500 160 490 130" class="badline" marker-end="url(#ar4)"/>
-<text x="560" y="150" class="small t-bad">tells the supervisor</text>
-<rect x="20" y="86" width="220" height="110" rx="8" class="warn"/>
-<text x="130" y="108" text-anchor="middle" class="bold">restart intensity</text>
-<text x="130" y="128" text-anchor="middle" class="small">more than MaxR restarts in MaxT s</text>
-<text x="130" y="146" text-anchor="middle" class="small">(Erlang default: 1 in 5 s)</text>
-<text x="130" y="166" text-anchor="middle" class="small">ends the supervisor, never</text>
-<text x="130" y="182" text-anchor="middle" class="small">the whole process</text>
-<path d="M240 130 L268 120" class="dash"/>
+<rect x="6" y="6" width="308" height="374" rx="12" class="box2"/>
+<text x="16" y="29" class="bold">Pooled supervision</text>
+<rect x="202" y="13" width="102" height="22" rx="11" class="good"/>
+<text x="253" y="28" text-anchor="middle" class="small bold t-good">works today</text>
+
+<rect x="44" y="44" width="232" height="38" rx="8" class="box"/>
+<text x="160" y="68" text-anchor="middle">program or parent supervisor</text>
+<path d="M160 82 L160 108" class="line" marker-end="url(#ar4)"/>
+
+<rect x="20" y="110" width="280" height="68" rx="9" class="acc"/>
+<text x="160" y="134" text-anchor="middle" class="bold mono">supervise once max 3</text>
+<text x="160" y="154" text-anchor="middle" class="small">one_for_one · pooled M:N (0 extra OS threads)</text>
+<text x="160" y="170" text-anchor="middle" class="small muted">restarts: 2 · window: 5,000 ms</text>
+
+<path d="M92 178 L92 214" class="badline" marker-end="url(#ar4)"/>
+<path d="M228 178 L228 214" class="goodline" marker-end="url(#ar4)"/>
+
+<rect x="18" y="216" width="134" height="62" rx="8" class="bad"/>
+<text x="85" y="239" text-anchor="middle" class="bold">old child (pid 2)</text>
+<text x="85" y="258" text-anchor="middle" class="small t-bad">exited -&gt; tells sup</text>
+
+<rect x="168" y="216" width="134" height="62" rx="8" class="good"/>
+<text x="235" y="239" text-anchor="middle" class="bold">new child (pid 3)</text>
+<text x="235" y="258" text-anchor="middle" class="small t-good">fresh initial state</text>
+
+<rect x="18" y="294" width="284" height="72" rx="9" class="warn"/>
+<text x="28" y="316" class="bold">Restart intensity guard</text>
+<text x="28" y="336" class="small">&gt; 3 restarts in 5 s stops this supervisor</text>
+<text x="28" y="354" class="small t-warn">Escalates to parent; never kills the process</text>
 </svg>
-<figcaption>Figure 2. A supervisor restarts its child one-for-one. The restart-intensity rule is shown in orange.</figcaption>
+<figcaption>Figure 2. Both <code>supervise</code> and its child run as lightweight pooled actors on the shared worker pool (<span class="badge b-works">works today</span>)—no OS threads per supervisor.</figcaption>
 </figure>
+
 <p class="runlabel">supervisor.hey</p><pre data-example="runnable" data-file="supervisor.hey"><code>actor once
   receive msg
   says &#39;handled &#39; + msg
@@ -471,7 +455,7 @@ program
 
   stop sup
 end</code></pre>
-<p class="runlabel">Run it (exact command and output)</p><pre data-example="runnable" class="out"><code>$ hey supervisor.hey
+<p class="runlabel">What you'll see</p><pre data-example="runnable" class="out"><code>$ hey supervisor.hey
 started
 child_started
 true
@@ -482,78 +466,61 @@ child_restarted
 2
 $ echo $?
 0</code></pre>
+
 <div class="scroll"><table>
-<thead><tr><th>Piece</th><th>Status</th></tr></thead><tbody>
-<tr><td><code>supervise child max N</code>; strategy <code>one_for_one</code> reported by <code>actor_info</code></td><td><span class="badge b-works">Works today</span></td></tr>
-<tr><td>Restart intensity, as in Erlang/OTP: more than MaxR restarts within MaxT seconds (default 1 in 5) stops the supervisor's children and ends the supervisor with an error, so <em>its</em> parent or link sees it; it never exits the process. A supervisor hears of a child's death at once, by monitor.</td><td><span class="badge b-works">Works today</span></td></tr>
-<tr><td>A supervised actor runs on the shared thread pool like any other actor, so a large supervision tree isn't limited by the operating system's thread ceiling.</td><td><span class="badge b-decided">Decided, coming</span> Today each supervised actor still takes two threads, so a tree meets the limit near 4,096 on macOS.</td></tr>
+<thead><tr><th>Supervision guarantee</th><th>Status</th></tr></thead><tbody>
+<tr><td><code>supervise Child(args) max N</code> forwards mail to its current child and reports <code>strategy: 'one_for_one'</code>, <code>restarts</code>, <code>child_pid</code>, <code>last_event</code>, and <code>last_reason</code> via <code>actor_info</code>.</td><td><span class="badge b-works">works today</span></td></tr>
+<tr><td>Erlang's Open Telecom Platform (<code>OTP</code>) restart-intensity cutoff: exceeding <code>max N</code> restarts inside the 5-second window stops the child and ends the supervisor with an error so its own parent or link sees it—never aborting the whole process.</td><td><span class="badge b-works">works today</span></td></tr>
+<tr><td>Pooled M:N supervisor execution (<code>HEY_ACTOR_MODEL_POOLED_SUPERVISOR</code>): supervisors share the fixed worker pool alongside ordinary actors instead of spawning OS threads, so deep trees aren't capped near 4,096 threads.</td><td><span class="badge b-works">works today</span></td></tr>
 </tbody></table></div>
 
-<h2 id="failfast" data-doc-purpose="Understand failure containment and recovery boundaries.">6. Fail fast, Erlang style</h2>
-<p>The Maintainer ruled: a runtime error <strong>stops the current unit of work at once and stays
-isolated</strong>; the system carries on or restarts around it. There is <strong>no catch or rescue</strong> in Hey.
-Errors you expect (a missing file, bad input) are values: functions return a Result (<code>stdlib:Result</code>) and you
-check <code>ok</code>. Anyone proposing a catch form must first write the full case for and against.
- <span class="badge b-works">Works today</span> (ruling linked in the
-<a href="hey-decisions.html">decision ledger</a>).</p>
+<h2 id="failfast" data-doc-purpose="Understand failure containment and recovery boundaries.">6. What stops when code crashes or overflows its stack?</h2>
+<p>Hey follows Erlang's fail-fast rule: <strong>there's no <code>try</code> / <code>catch</code> / <code>rescue</code></strong>. Expected problems (missing files, invalid JavaScript Object Notation (<code>JSON</code>), network timeouts) return <code>Result</code> values from <code>stdlib:Result</code> so you check <code>.ok</code> explicitly. Unexpected bugs or <code>fail</code> statements abort only the unit of work where they happened—such as one Hypertext Transfer Protocol (<code>HTTP</code>) request or one actor turn—release every value that unit owned, and leave the rest of your process healthy. You don't write defensive catch blocks around every call. <span class="badge b-works">works today</span></p>
 
 <figure class="fig">
-<svg viewBox="0 0 760 270" role="img" aria-labelledby="d3t">
-<title id="d3t">Failure bubbles: four units of work. A failure inside a web request ends that request with a 500; inside an actor turn it ends that actor and tells links, monitors and the supervisor; inside a Job attempt it uses the Job's retries then the dead-letter list; in the main program it ends the process with status 1.</title>
-<rect x="10" y="10" width="740" height="250" rx="14" class="box2"/>
-<text x="24" y="32" class="bold">the process</text>
-<text x="736" y="32" text-anchor="end" class="small muted">main program outside any bubble fails → exit status 1</text>
-<rect x="30" y="50" width="160" height="190" rx="80" class="good"/>
-<text x="110" y="100" text-anchor="middle" class="bold">web request</text>
-<text x="110" y="124" text-anchor="middle" class="small">error → 500</text>
-<text x="110" y="140" text-anchor="middle" class="small">server_error</text>
-<text x="110" y="168" text-anchor="middle" class="small muted">told: the client</text>
-<text x="110" y="198" text-anchor="middle" class="small t-good bold">contained</text>
-<rect x="210" y="50" width="170" height="190" rx="80" class="good"/>
-<text x="295" y="100" text-anchor="middle" class="bold">actor turn</text>
-<text x="295" y="124" text-anchor="middle" class="small">error → actor exits</text>
-<text x="295" y="140" text-anchor="middle" class="small">"error: message"</text>
-<text x="295" y="164" text-anchor="middle" class="small muted">told: links, monitors,</text>
-<text x="295" y="180" text-anchor="middle" class="small muted">supervisor</text>
-<text x="295" y="208" text-anchor="middle" class="small t-good bold">contained</text>
-<rect x="400" y="50" width="170" height="190" rx="80" class="good"/>
-<text x="485" y="100" text-anchor="middle" class="bold">Job attempt</text>
-<text x="485" y="124" text-anchor="middle" class="small">error → retry, then</text>
-<text x="485" y="140" text-anchor="middle" class="small">dead letter</text>
-<text x="485" y="164" text-anchor="middle" class="small muted">told: Job result,</text>
-<text x="485" y="180" text-anchor="middle" class="small muted">dead-letter list</text>
-<text x="485" y="208" text-anchor="middle" class="small t-good bold">contained</text>
-<rect x="590" y="50" width="145" height="190" rx="14" class="bad"/>
-<text x="662" y="100" text-anchor="middle" class="bold">main program</text>
-<text x="662" y="124" text-anchor="middle" class="small">error → process</text>
-<text x="662" y="140" text-anchor="middle" class="small">exits, status 1</text>
-<text x="662" y="164" text-anchor="middle" class="small muted">told: the OS or</text>
-<text x="662" y="180" text-anchor="middle" class="small muted">outer supervisor</text>
-<text x="662" y="208" text-anchor="middle" class="small t-bad bold">by design</text>
+<svg viewBox="0 0 320 404" role="img" aria-labelledby="d3t d3d">
+<title id="d3t">Four failure containment boundaries inside one Hey process</title>
+<desc id="d3d">Inside one OS process: 1. Web request crash returns HTTP 500 server_error to that client only; 2. Actor turn crash exits that actor only and notifies links, monitors, and supervisors; 3. Job attempt crash retries with backoff then writes a dead letter; 4. Uncaught main program crash exits the process with status 1. All four work today.</desc>
+<rect x="6" y="6" width="308" height="392" rx="12" class="box2"/>
+<text x="16" y="29" class="bold">Blast radius by unit</text>
+<rect x="202" y="13" width="102" height="22" rx="11" class="good"/>
+<text x="253" y="28" text-anchor="middle" class="small bold t-good">works today</text>
+
+<rect x="16" y="46" width="288" height="74" rx="9" class="good"/>
+<text x="26" y="68" class="bold">1. Web request (Web.serve)</text>
+<text x="26" y="88" class="small">Answers HTTP 500 server_error to 1 client</text>
+<text x="26" y="107" class="small t-good bold">Contained: server &amp; sibling routes keep running</text>
+
+<rect x="16" y="130" width="288" height="74" rx="9" class="good"/>
+<text x="26" y="152" class="bold">2. Actor turn</text>
+<text x="26" y="172" class="small">Ends this actor; tells links, monitors &amp; sup</text>
+<text x="26" y="191" class="small t-good bold">Contained: sibling actors on same thread unaffected</text>
+
+<rect x="16" y="214" width="288" height="74" rx="9" class="good"/>
+<text x="26" y="236" class="bold">3. Job attempt</text>
+<text x="26" y="256" class="small">Runs declared retries, then records dead letter</text>
+<text x="26" y="275" class="small t-good bold">Contained: pool &amp; other queued items continue</text>
+
+<rect x="16" y="298" width="288" height="86" rx="9" class="bad"/>
+<text x="26" y="320" class="bold">4. Top-level program block</text>
+<text x="26" y="340" class="small">Outermost unit: flushes stdout, exits status 1</text>
+<text x="26" y="359" class="small t-bad bold">By design: OS or systemd sees non-zero exit</text>
 </svg>
-<figcaption>Figure 3. Four units of work, and what a failure inside each one ends.</figcaption>
+<figcaption>Figure 3. Every unit of work carries its own recovery boundary (<span class="badge b-works">works today</span>).<sup><a href="#n2">2</a></sup></figcaption>
 </figure>
 
+<h3>Even infinite recursion stays inside its actor or Job</h3>
+<div class="note warn"><strong>Watch out for what you'd expect in C or Go:</strong><p>In C, runaway recursion segfaults the whole binary; in Go, blowing the stack limit tears down the runtime. In Hey, running out of stack is just another unit failure—it stops that one actor turn or Job attempt and leaves siblings untouched.<sup><a href="#n3">3</a></sup></p></div>
 <div class="scroll"><table>
-<thead><tr><th>Unit of work</th><th>A runtime error or <code>fail</code> inside it ends</th><th>Who is told</th><th>Status</th></tr></thead><tbody>
-<tr><td>Web request (handler or middleware)</td><td>that request only: answers 500 <code>server_error</code> and logs the route<sup><a href="#n2">2</a></sup></td><td>the client</td><td><span class="badge b-works">Works today</span></td></tr>
-<tr><td>Actor turn (pooled, own-thread, or resumed after an <code>await</code>)</td><td>that actor: exit reason <code>error: &lt;message&gt;</code>; its mailbox is released</td><td>links get <code>linked_exit</code>; monitors get the reason; its supervisor restarts it</td><td><span class="badge b-works">Works today</span></td></tr>
-<tr><td>Job attempt</td><td>that attempt: the Job's declared retries, then a dead letter of kind <code>runtime_error</code></td><td>the Job result and dead-letter list</td><td><span class="badge b-works">Works today</span></td></tr>
-<tr><td>Main program (outside any unit)</td><td>the process, with exit status 1</td><td>the operating system or an outer supervisor</td><td><span class="badge b-works">Works today</span></td></tr>
+<thead><tr><th>Where recursion hits the stack limit</th><th>What stops</th><th>What you observe</th><th>Status</th></tr></thead><tbody>
+<tr><td><code>program</code> block</td><td>the process</td><td><code>hey error: stack overflow</code>, exit status <code>1</code></td><td><span class="badge b-works">works today</span> Safepoint watermark + guard-page check (honoring <code>RLIMIT_STACK</code> on Linux <code>glibc</code> and <code>musl</code>).</td></tr>
+<tr><td>Actor turn</td><td>that actor only</td><td><code>error: stack overflow</code> delivered to links, monitors, and supervisor</td><td><span class="badge b-works">works today</span> Unwinds cleanly at the Mid-Level Intermediate Representation (<code>MIR</code>) safepoint boundary.</td></tr>
+<tr><td>Job attempt</td><td>that attempt only</td><td>Retries run, then dead letter of kind <code>runtime_error</code></td><td><span class="badge b-works">works today</span> Unwinds onto the Job attempt's recovery point.</td></tr>
 </tbody></table></div>
+<p>Under the hood in <code>0.99.613a</code>, <code>MIR</code> places a safepoint check at function entries and loop back-edges against a 64 KiB <code>HEY_STACK_RESERVE</code> watermark above the bottom of the thread or pooled fiber stack; lowering that check to a single inline <code>@hey_safepoint_armed</code> load is <span class="badge b-decided">decided and coming</span>.</p>
 
-<h3>Stack overflow is a runtime failure too</h3>
-<div class="note warn"><strong>The rule does not change for deep recursion.</strong> Jobs and actors exit without taking down any other Job, actor or the process. Running out of stack is a runtime failure like any other, so it ends only its unit of work.<sup><a href="#n3">3</a></sup></div>
-<div class="scroll"><table>
-<thead><tr><th>Where the recursion runs out of stack</th><th>What stops</th><th>What you see</th><th>Status</th></tr></thead><tbody>
-<tr><td>Main program</td><td>the process (main is its own unit)</td><td><code>hey: stack overflow (recursion too deep): the stack is exhausted</code>, exit status 1</td><td><span class="badge b-works">Works today</span> Guard-page handler shipped after release 605a and runs in 0.99.610a.</td></tr>
-<tr><td>Actor turn</td><td>that actor only; siblings keep answering, the process continues</td><td>exit reason <code>error: stack overflow</code> to its links, monitors and supervisor</td><td><span class="badge b-decided">Decided, coming</span> Today it still ends the whole process.</td></tr>
-<tr><td>Job attempt</td><td>that attempt only; retries, then a dead letter</td><td>the failure in the Job result, like any <code>runtime_error</code></td><td><span class="badge b-decided">Decided, coming</span> Today it still ends the whole process.</td></tr>
-</tbody></table></div>
-<p>How it will work: each thread has a guard page below its stack and a small emergency stack for the signal handler. When the guard page is hit, the handler reports the overflow; on an actor or Job thread it returns to that unit&#39;s failure point instead of ending the program, then resets the guard so the thread can run more work.</p>
-<h3>See it: a failing actor and a steady one</h3>
-<div class="puzzle"><strong>Predict it.</strong> <code>Fragile</code> fails on its first message. Will
-<code>Steady</code> still print? Will <code>main finished</code> print, and what will the exit status be?</div>
+<h3>Try it: crash one actor while its neighbor keeps working</h3>
+<div class="puzzle"><strong>What would you predict?</strong> <code>Fragile</code> calls <code>fail</code> on its first message. Will <code>Steady</code> still print? And what exit code does the program return?</div>
 <p class="runlabel">crash_isolated.hey</p><pre data-example="runnable" data-file="crash_isolated.hey"><code>actor Fragile
   receive msg
   says &#39;Fragile got &#39; + msg
@@ -577,7 +544,7 @@ program
   stop steady
   says &#39;main finished&#39;
 end</code></pre>
-<p class="runlabel">Run it (exact command and output)</p><pre data-example="runnable" class="out"><code>$ hey crash_isolated.hey
+<p class="runlabel">What you'll see</p><pre data-example="runnable" class="out"><code>$ hey crash_isolated.hey
 Fragile got bad input
 hey error: cannot handle bad input
 hey: actor Fragile (pid 1) stopped by a runtime error
@@ -586,18 +553,10 @@ user: cannot handle bad input
 main finished
 $ echo $?
 0</code></pre>
-<div class="note good"><p><strong>What happened.</strong> <code>Fragile</code> ended with reason
-<code>user: cannot handle bad input</code>; the runtime reported it on standard error (<code>hey error:</code> and
-<code>hey: actor Fragile (pid 1) stopped by a runtime error</code>). <code>Steady</code> kept working, the program
-finished, and the exit status is 0, because the failure stayed inside its unit. This containment
-(siblings, supervisors, restart intensity and Jobs) shipped in release 605a and continues in 0.99.610a.</p></div>
+<div class="note good"><p><strong>Why exit status is <code>0</code>:</strong> <code>Fragile</code> reported its crash on standard error and handed <code>user: cannot handle bad input</code> to its monitor. Because the failure stayed inside an actor turn, <code>Steady</code> kept answering mail and <code>program</code> didn't fail—it exited cleanly with <code>0</code>.</p></div>
 
-
-<h3>Messages sent before the failure still arrive</h3>
-<p>If a turn sends a message and then fails, the message is <strong>delivered</strong>: in Erlang a send happens
-immediately, and Hey made the same choice.
-<span class="badge b-works">Works today</span> (decided; part of the containment gate); this fixture is the
-test for it. On this toolchain it already passes:</p>
+<h3>Messages sent before a crash still arrive</h3>
+<p>If an actor sends a message on line 1 and crashes on line 2, does that message get rolled back? No—it doesn't. Just like Erlang, <code>send</code> takes effect the instant it runs, and later errors don't claw it back. <span class="badge b-works">works today</span></p>
 <p class="runlabel">fail_ends_actor.hey</p><pre data-example="runnable" data-file="fail_ends_actor.hey"><code># fail inside an actor ends that actor with its message as the reason; sends before it are delivered.
 actor collector
   receive msg
@@ -619,18 +578,16 @@ program
   says monitor_info(mon).reason
   stop out
 end</code></pre>
-<p class="runlabel">Run it (exact command and output)</p><pre data-example="runnable" class="out"><code>$ hey fail_ends_actor.hey
+<p class="runlabel">What you'll see</p><pre data-example="runnable" class="out"><code>$ hey fail_ends_actor.hey
 hey error: gave up on job
 hey: actor quitter (pid 2) stopped by a runtime error
 collected before job
 user: gave up on job
 $ echo $?
 0</code></pre>
-<p><code>collected before job</code> printed: the message sent before the <code>fail</code> was delivered. This
-toolchain already behaves the way that ruling decides.</p>
 
-
-<h3>A linked partner hears about it</h3>
+<h3>Linked partners, division by zero, and bounds errors</h3>
+<p>Links propagate failure as <code>linked_exit</code>, and ordinary bugs like dividing by zero or indexing past the end of a list obey the exact same containment rule:</p>
 <p class="runlabel">linked.hey</p><pre data-example="runnable" data-file="linked.hey"><code>actor Partner
   receive msg
   says &#39;Partner heard: &#39; + msg
@@ -651,7 +608,7 @@ program
   says actor_info(partner).status
   says monitor_info(watch).reason
 end</code></pre>
-<p class="runlabel">Run it (exact command and output)</p><pre data-example="runnable" class="out"><code>$ hey linked.hey
+<p class="runlabel">What you'll see</p><pre data-example="runnable" class="out"><code>$ hey linked.hey
 true
 hey error: doomed on go
 hey: actor Doomed (pid 2) stopped by a runtime error
@@ -659,12 +616,7 @@ exited
 linked_exit
 $ echo $?
 0</code></pre>
-<p><code>Partner</code> never printed anything: when <code>Doomed</code> failed, the link stopped
-<code>Partner</code> too, with reason <code>linked_exit</code>.</p>
 
-
-<h3>A runtime error, not just <code>fail</code></h3>
-<p>Fail fast covers real runtime errors too, not only the <code>fail</code> word. This actor divides by zero.</p>
 <p class="runlabel">runtime_error_in_actor.hey</p><pre data-example="runnable" data-file="runtime_error_in_actor.hey"><code>actor Parser
   receive text
   let n = text.to_i
@@ -681,7 +633,7 @@ program
   says monitor_info(watch).reason
   says &#39;main still running&#39;
 end</code></pre>
-<p class="runlabel">Run it (exact command and output)</p><pre data-example="runnable" class="out"><code>$ hey runtime_error_in_actor.hey
+<p class="runlabel">What you'll see</p><pre data-example="runnable" class="out"><code>$ hey runtime_error_in_actor.hey
 parsed 0
 hey error: arithmetic: / by zero
 hey: actor Parser (pid 1) stopped by a runtime error
@@ -690,20 +642,18 @@ arithmetic: / by zero
 main still running
 $ echo $?
 0</code></pre>
-<p>Reading past the end of a list is also a runtime error (with category <code>index:</code>), stopping the unit immediately:</p>
+
+<p>Outside any actor or Job, inside <code>program</code>, an out-of-bounds read or explicit <code>fail</code> flushes standard output and stops the process with exit status <code>1</code> (compile and CLI errors exit <code>2</code>; internal compiler bugs exit <code>70</code>):</p>
 <p class="runlabel">index_past_end.hey</p><pre data-example="runnable" data-file="index_past_end.hey"><code>program
   let items = [1, 2, 3]
   says items[7]
   says &#39;still running&#39;
 end</code></pre>
-<p class="runlabel">Run it (exact command and output)</p><pre data-example="runnable" class="out failed"><code>$ hey index_past_end.hey
+<p class="runlabel">What you'll see</p><pre data-example="runnable" class="out failed"><code>$ hey index_past_end.hey
 hey error: index: index 7 is past the end of a List of 3
 $ echo $?
 1</code></pre>
 
-
-<h3>The main program is the outermost unit</h3>
-<p><code>says</code> flushes standard output on each line, so lines printed before <code>fail</code> appear in program order, and nothing after <code>fail</code> runs (an uncaught runtime failure in <code>program</code> exits with status <code>1</code>; compile and CLI errors exit <code>2</code>, and status <code>70</code> is reserved for internal compiler bugs).</p>
 <p class="runlabel">exit_fail.hey</p><pre data-example="runnable" data-file="exit_fail.hey"><code>program
   says &#39;about to fail&#39;
   if true
@@ -711,134 +661,199 @@ $ echo $?
   end
   says &#39;never printed&#39;
 end</code></pre>
-<p class="runlabel">Run it (exact command and output)</p><pre data-example="runnable" class="out failed"><code>$ hey exit_fail.hey
+<p class="runlabel">What you'll see</p><pre data-example="runnable" class="out failed"><code>$ hey exit_fail.hey
 about to fail
 hey error: boom
 $ echo $?
 1</code></pre>
 
-<details><summary>How the runtime contains a failure (the mechanism)</summary>
-<p> <span class="badge b-works">Works today</span> (the mechanism; actor turns and Job attempts
-use it). Each unit of work pushes a <strong>recovery point</strong> when it starts
-(<code>hey_runtime_recovery_push</code> plus a <code>setjmp</code> mark; <code>setjmp</code> is the C call that
-saves "where we are" so a later jump can return there, the same pattern PostgreSQL uses for its errors). A runtime error records its message in per-thread state and jumps back to that point; nothing after the error
-runs. So the jump leaks nothing, compiled frames register the values they own (<code>hey_frame_cleanup_push</code>)
-and the jump releases every abandoned frame's values (<code>hey_frame_cleanup_unwind</code>).<sup><a href="#n4">4</a></sup> A value held only in a
-register of an abandoned frame would still leak, which is why ownership facts belong in MIR, where every owner is
-registered. A fiber (an actor turn that parked on <code>await</code>) carries its own error state, so its recovery point
-stays valid after it resumes. The runtime never raises an error while holding one of its own locks, and the
-process-wide error count only counts errors no unit took, so a contained failure does not turn the exit status into
-1.</p>
+<details><summary>Optional deep dive: how <code>setjmp</code> + MIR frame cleanup unwinds a crashed turn without leaking</summary>
+<p><span class="badge b-works">works today</span> Each actor turn and Job attempt pushes a recovery point on entry (<code>hey_runtime_recovery_push</code> + <code>setjmp</code>, the same pattern PostgreSQL uses to abort failed queries). Compiled frames register live heap owners in <code>hey_frame_cleanup_push</code>, so jumping back to the turn boundary runs <code>hey_frame_cleanup_unwind</code> and drops every abandoned frame's values cleanly.<sup><a href="#n4">4</a></sup> Error state lives on the active unit (and moves with a parked fiber across <code>sleep</code>), never on the OS thread, so the next actor scheduled on that worker starts with a clean slate.</p>
 </details>
 
-<h2 id="runs" data-doc-purpose="Read how actors share runtime threads.">7. How it runs: a few threads, many actors</h2>
+<h2 id="runs" data-doc-purpose="Read how actors share runtime threads.">7. How do a million actors share a few CPU threads?</h2>
+<p>An idle Hey actor doesn't own an OS thread and doesn't carry a call stack—it's a ~172-byte struct in Random-Access Memory (<code>RAM</code>) holding its state slots and an intrusive Multi-Producer, Single-Consumer (<code>MPSC</code>) mailbox pointer. One worker thread per CPU core (you're free to override with <code>HEY_WORKERS=4</code>) drains runnable actors from a lock-free 4,096-slot local queue—plus a Last-In, First-Out (<code>LIFO</code>) run-next slot—and steals half of a busy neighbor's queue when it's idle.</p>
+
 <figure class="fig">
-<svg viewBox="0 0 760 250" role="img" aria-labelledby="d2t">
-<title id="d2t">Scheduler: a fixed set of worker threads, one per core by default, each with a run queue of actors that have mail. An idle thread steals runnable actors from a busy thread's queue. Each actor has a lock-free many-sender mailbox. Most actors are parked in memory with no thread.</title>
+<svg viewBox="0 0 320 390" role="img" aria-labelledby="d2t d2d">
+<title id="d2t">M:N work-stealing actor scheduler running 1,000,000 actors on N worker threads</title>
+<desc id="d2d">1,000,000 idle actors sit in RAM (~172 B each, 169 MiB Resident Set Size on Linux x86_64 in 0.667 s, 205 MiB in 0.736 s on Apple M5 Ultra) using 0 OS threads. When mail arrives, an actor enters Worker 1's 4,096-slot queue; idle Worker 2 steals half the queue in one atomic step. Works today.</desc>
 <defs><marker id="ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="arrowhead"/></marker></defs>
-<rect x="10" y="10" width="740" height="64" rx="10" class="box2"/>
-<text x="24" y="32" class="bold">parked actors: no mail, no thread, a few hundred bytes each</text>
-<g class="small">
-<circle cx="40" cy="54" r="8" class="box"/><circle cx="64" cy="54" r="8" class="box"/><circle cx="88" cy="54" r="8" class="box"/><circle cx="112" cy="54" r="8" class="box"/><circle cx="136" cy="54" r="8" class="box"/><circle cx="160" cy="54" r="8" class="box"/><circle cx="184" cy="54" r="8" class="box"/><circle cx="208" cy="54" r="8" class="box"/>
-</g><text x="230" y="58" class="muted small">… up to the memory you have</text>
-<text x="560" y="58" class="small muted">a message arrives → actor becomes runnable</text>
-<path d="M380 74 L380 98" class="line" marker-end="url(#ar2)"/>
-<rect x="30" y="100" width="210" height="130" rx="10" class="acc"/><text x="135" y="122" text-anchor="middle" class="bold">worker thread 1</text>
-<rect x="45" y="134" width="180" height="26" rx="4" class="good"/><text x="135" y="152" text-anchor="middle" class="small">running: one turn</text>
-<rect x="45" y="168" width="40" height="22" rx="4" class="box"/><rect x="90" y="168" width="40" height="22" rx="4" class="box"/><rect x="135" y="168" width="40" height="22" rx="4" class="box"/>
-<text x="135" y="212" text-anchor="middle" class="small muted">run queue</text>
-<rect x="275" y="100" width="210" height="130" rx="10" class="acc"/><text x="380" y="122" text-anchor="middle" class="bold">worker thread 2</text>
-<rect x="290" y="134" width="180" height="26" rx="4" class="good"/><text x="380" y="152" text-anchor="middle" class="small">running: one turn</text>
-<text x="380" y="212" text-anchor="middle" class="small muted">run queue empty</text>
-<rect x="520" y="100" width="210" height="130" rx="10" class="acc"/><text x="625" y="122" text-anchor="middle" class="bold">worker thread N</text>
-<text x="625" y="160" text-anchor="middle" class="small">N = cores, or HEY_WORKERS</text>
-<path d="M180 190 Q260 240 330 168" class="accline" marker-end="url(#ar2)"/>
-<text x="268" y="246" text-anchor="middle" class="small t-acc">idle thread steals work</text>
+<rect x="6" y="6" width="308" height="378" rx="12" class="box2"/>
+<text x="16" y="29" class="bold">M:N work-stealing pool</text>
+<rect x="202" y="13" width="102" height="22" rx="11" class="good"/>
+<text x="253" y="28" text-anchor="middle" class="small bold t-good">works today</text>
+
+<rect x="16" y="44" width="288" height="84" rx="9" class="box"/>
+<text x="26" y="66" class="bold">Parked actors: 0 threads, 0 stacks</text>
+<circle cx="34" cy="86" r="6" class="acc"/><circle cx="54" cy="86" r="6" class="acc"/><circle cx="74" cy="86" r="6" class="acc"/><circle cx="94" cy="86" r="6" class="acc"/><circle cx="114" cy="86" r="6" class="acc"/><circle cx="134" cy="86" r="6" class="acc"/>
+<text x="150" y="90" class="small muted">1M in 0.667 s (169 MiB Linux)</text>
+<text x="26" y="114" class="small t-acc">0.736 s (205 MiB M5 Ultra) · ~172 B idle</text>
+
+<path d="M160 128 L160 154" class="accline" marker-end="url(#ar2)"/>
+<text x="168" y="146" class="small muted">mail arrives -&gt; runnable</text>
+
+<rect x="16" y="158" width="288" height="92" rx="9" class="acc"/>
+<text x="26" y="180" class="bold">Worker thread 1 (busy core)</text>
+<rect x="26" y="188" width="268" height="26" rx="5" class="good"/>
+<text x="160" y="206" text-anchor="middle" class="small bold">running up to 64 msgs/turn</text>
+<text x="26" y="236" class="small">Local ring (4,096 slots) + LIFO run-next</text>
+
+<path d="M160 250 L160 278" class="accline" marker-end="url(#ar2)"/>
+<text x="168" y="269" class="small bold t-acc">steals half in 1 atomic op</text>
+
+<rect x="16" y="282" width="288" height="86" rx="9" class="box"/>
+<text x="26" y="304" class="bold">Worker thread 2..N (N = CPU cores)</text>
+<text x="26" y="326" class="small">Steals when busy; sleeps in kernel when idle</text>
+<text x="26" y="348" class="small muted">spawn + supervise both run on this pool</text>
 </svg>
-<figcaption>Figure 4. A fixed pool of worker threads runs whichever actors have mail. Idle threads steal from busy
-ones. Each mailbox accepts many senders without a lock.</figcaption>
+<figcaption>Figure 4. Idle actors cost RAM only; active actors share one worker per core (<span class="badge b-works">works today</span>). Read <a href="hey-actors-million-actors-2.html">How Hey runs a million actors</a> for the full benchmark breakdown.</figcaption>
 </figure>
-<div class="scroll"><table>
-<thead><tr><th>Piece</th><th>What it means for you</th><th>Status</th></tr></thead><tbody>
-<tr><td>Fixed worker pool, many actors on few threads ("M:N": M actors on N threads), work stealing, a lock-free many-sender mailbox (the Vyukov MPSC queue: many producers, single consumer), fibers that park a turn during <code>await</code></td><td>Spawning is cheap; an actor with no mail costs memory only, no CPU. <code>HEY_WORKERS=4</code> sets the thread count.</td><td><span class="badge b-works">Works today</span></td></tr>
-<tr><td>Which actors get their own thread</td><td>A compiled <code>spawn</code> is pooled. Supervised actors and every actor in the REPL still get a thread each, so they meet the operating system's limit near 4,096 threads.</td><td><span class="badge b-works">Works today</span></td></tr>
-<tr><td>A million resident actors</td><td>Capacity is bounded by memory, not threads. Measured below.</td><td><span class="badge b-works">Works today</span></td></tr>
-</tbody></table></div>
-<p>What an idle actor costs in memory, and how that compares with a worker pool, a Job and a stream, is measured in <a href="hey-reference-workers-jobs-streams-5.html#tradeoffs">Reference 5</a>. <a href="hey-actors-million-actors-2.html">How Hey runs a million actors</a> explains why the cost stays that low.</p>
 
-
-<h2 id="messages" data-doc-purpose="Understand message sharing and copying costs.">8. What a message costs, and what changes next</h2>
-<p>Today, every <code>send</code> makes one copy of the message for the mailbox. With reference counting, a copy of an
-object or list is just a count increase, but a value handed to another thread is copied deeply, because the counts
-aren't thread-safe. Two decisions change that:</p>
 <div class="scroll"><table>
-<thead><tr><th>Change</th><th>What it buys</th><th>Status</th></tr></thead><tbody>
-<tr><td><strong>Messages shared by reference, not copied.</strong> An immutable message is marked "shared between threads" once and then passed by pointer. Sharing never changes who fails.</td><td>No deep copy per send, whatever the message size.</td><td><span class="badge b-decided">Decided, coming</span></td></tr>
-<tr><td><strong>Inline turns.</strong> A send to an <em>idle</em> actor may run its handler right away on the sender's thread. The inline turn is still its own unit of work, with its own recovery point: a failure ends the receiver, never the sender.</td><td>No queue hop, no thread wake-up for the common request/response shape.</td><td><span class="badge b-decided">Decided, coming</span></td></tr>
-<tr><td>Move a uniquely owned message instead of copying it</td><td>When the sender never uses the value again, hand it over.</td><td><span class="badge b-proposed">Proposed</span></td></tr>
-<tr><td>Fan-in: a sender pauses for a receiver that is queued but not yet running</td><td>Many senders to one receiver can't pile up unbounded memory.<sup><a href="#n5">5</a></sup></td><td><span class="badge b-works">Works today</span></td></tr>
+<thead><tr><th>Runtime capability</th><th>Measured behavior in <code>0.99.613a</code></th><th>Status</th></tr></thead><tbody>
+<tr><td>M:N worker pool + Vyukov lock-free MPSC mailbox + work stealing</td><td>1 worker per core by default (<code>HEY_WORKERS</code> overrides); both <code>spawn</code> and <code>supervise</code> run pooled, and interactive <code>hey -i</code> compiles through the same native pipeline.</td><td><span class="badge b-works">works today</span></td></tr>
+<tr><td><code>actor-spawn_million</code> (1,000,000 live actors)</td><td><strong>0.667 s</strong> and <strong>169 MiB</strong> Resident Set Size (<code>RSS</code>) on Linux <code>x86_64</code>; <strong>0.736 s</strong> and <strong>205 MiB</strong> on macOS Apple M5 Ultra (beating Go's <code>1.031 s</code> / <code>2,758 MiB</code> and Erlang's <code>1.434 s</code> / <code>3,284 MiB</code>).</td><td><span class="badge b-works">works today</span></td></tr>
+<tr><td>Fiber-parked <code>sleep ms</code> inside an actor</td><td>Parks the sleeping actor's fiber without holding a worker thread (<code>actor-sleepers2000</code> finishes in <code>0.111 s</code> on M5 Ultra).</td><td><span class="badge b-works">works today</span></td></tr>
 </tbody></table></div>
+
+<h2 id="messages" data-doc-purpose="Understand message sharing and copying costs.">8. What does sending a message cost today vs next?</h2>
+<p>Scalars and short 16-byte inline strings cross a mailbox in nanoseconds, while sending a heap <code>Array</code> or <code>Record</code> locally still calls <code>hey_value_isolate_owned</code> today so non-atomic Reference Counting (<code>RC</code>) headers can't race across threads, and queued turns can miss the Level-1 (<code>L1</code>) CPU cache. Three decided runtime upgrades close that remaining gap:</p>
+
 <figure class="fig">
-<svg viewBox="0 0 760 200" role="img" aria-labelledby="d5t">
-<title id="d5t">Inline turn: the sender's turn runs; it sends to an idle receiver; the receiver's turn runs on the same thread inside its own recovery point; if it fails only the receiver ends; then the sender's turn continues.</title>
+<svg viewBox="0 0 320 356" role="img" aria-labelledby="d5t d5d">
+<title id="d5t">Inline turn execution on an idle receiver inside its own failure boundary</title>
+<desc id="d5d">On a single worker thread, sender runs send r, msg to an idle pooled actor r. Decided and coming (L-ACT-36): r's turn runs inline up to depth 4 inside its own recovery point; if r fails, the unwind stops at r's boundary and the sender continues unharmed.</desc>
 <defs><marker id="ar5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="arrowhead"/></marker></defs>
-<text x="20" y="28" class="bold">one worker thread, left to right in time</text>
-<rect x="20" y="50" width="220" height="50" rx="8" class="good"/><text x="130" y="80" text-anchor="middle">sender's turn … <tspan class="bold">send r, msg</tspan></text>
-<path d="M240 75 L268 75" class="line" marker-end="url(#ar5)"/>
-<rect x="270" y="40" width="250" height="70" rx="8" class="acc"/>
-<rect x="280" y="50" width="230" height="50" rx="6" class="warn"/>
-<text x="395" y="70" text-anchor="middle" class="small bold">receiver's turn, run inline</text>
-<text x="395" y="88" text-anchor="middle" class="small">inside its own recovery point</text>
-<path d="M520 75 L548 75" class="line" marker-end="url(#ar5)"/>
-<rect x="550" y="50" width="190" height="50" rx="8" class="good"/><text x="645" y="80" text-anchor="middle">sender continues</text>
-<path d="M395 110 L395 150" class="badline" marker-end="url(#ar5)"/>
-<text x="395" y="170" text-anchor="middle" class="small t-bad">if it fails: the receiver ends, the jump stops here,</text>
-<text x="395" y="186" text-anchor="middle" class="small t-bad">and the sender carries on</text>
+<rect x="6" y="6" width="308" height="344" rx="12" class="box2"/>
+<text x="16" y="29" class="bold">Inline turn (idle target)</text>
+<rect x="174" y="13" width="132" height="22" rx="11" class="acc"/>
+<text x="240" y="28" text-anchor="middle" class="small bold t-acc">decided and coming</text>
+
+<rect x="18" y="48" width="284" height="54" rx="8" class="good"/>
+<text x="28" y="71" class="bold">1. Sender's turn on Worker 1</text>
+<text x="28" y="91" class="mono">send r, {id: 42}  # r is idle</text>
+
+<path d="M160 102 L160 128" class="line" marker-end="url(#ar5)"/>
+
+<rect x="18" y="130" width="284" height="92" rx="9" class="acc"/>
+<rect x="28" y="142" width="264" height="68" rx="6" class="warn"/>
+<text x="38" y="164" class="bold">2. Receiver r runs inline (depth &lt;= 4)</text>
+<text x="38" y="184" class="small">Pushes r's own recovery boundary</text>
+<text x="38" y="201" class="small t-bad">Crash in r stops here—never hurts sender</text>
+
+<path d="M160 222 L160 248" class="line" marker-end="url(#ar5)"/>
+
+<rect x="18" y="250" width="284" height="84" rx="8" class="good"/>
+<text x="28" y="273" class="bold">3. Sender resumes immediately</text>
+<text x="28" y="294" class="small">0 queue hops · 0 thread wake-ups</text>
+<text x="28" y="315" class="small t-good">Hot L1 cache + Goose O(1) turn arena</text>
 </svg>
-<figcaption>Figure 5. Decided: an inline turn is its own unit of work.</figcaption>
+<figcaption>Figure 5. Running an idle receiver's turn inline keeps data in Level-1 cache while preserving strict per-actor crash isolation (<span class="badge b-decided">decided and coming</span>, <code>L-ACT-36</code>).</figcaption>
 </figure>
 
-<h2 id="next" data-doc-purpose="Read the mailbox, long-turn and stopping concerns.">9. Mailboxes, long turns and stopping</h2>
 <div class="scroll"><table>
-<thead><tr><th>Item</th><th>What happens</th><th>Status</th></tr></thead><tbody>
-<tr><td>A sender that outruns its receiver</td><td>The runtime slows the sender down, as Pony does: past a backlog, or after a run of sends to a receiver that hasn't run yet, the sender pauses until the receiver gets a turn. Nothing is dropped, and there's no <code>try_send</code>.</td><td><span class="badge b-works">Works today</span></td></tr>
-<tr><td>A mailbox past its hard ceiling</td><td>The receiving actor fails fast, like any other runtime error, and its links, monitors and supervisor are told. Nothing is silently dropped.<sup><a href="#n7">7</a></sup></td><td><span class="badge b-decided">Decided, coming</span></td></tr>
-<tr><td>A turn that runs too long</td><td>Each unit of work has a time budget. The compiler places safe points (a flag check at function entries and loop back-edges); past a soft limit the runtime warns, past the budget it ends the turn as a failure. <code>stop</code> and <code>Jobs.cancel</code> are graceful first and interrupt after a shutdown timeout of 5 seconds. Everything the ended unit held (handles, sockets, memory) is released.<sup><a href="#n8">8</a></sup></td><td><span class="badge b-decided">Decided, coming</span></td></tr>
-<tr><td>Native calls can't be interrupted</td><td>True in Erlang, Go and Wasmtime too: the unit is answered for (a web client gets its 500) and the thread unwinds when the C call returns. See <a href="hey-reference-native-code-and-c-8.html#limits">Native code and C</a>.</td><td><span class="badge b-decided">Decided, coming</span></td></tr>
-<tr><td>Freeing everything a turn allocated in one step</td><td>Owned by <a href="hey-reference-values-memory-and-strings-9.html">Reference 9: Values, memory and Strings</a>.</td><td>see Reference 9</td></tr>
+<thead><tr><th>Message &amp; memory optimization</th><th>What it buys you</th><th>Status</th></tr></thead><tbody>
+<tr><td><strong>Zero-copy shared &amp; moved local messages:</strong> atomic freeze-on-share reference counts plus unique-owner (<code>RC == 1</code>) moves in <code>hey_value_isolate_owned</code>.</td><td>Sending a 10,000-element <code>Array</code> or nested <code>Record</code> costs <code>O(1)</code> pointer handoff instead of a deep copy.</td><td><span class="badge b-decided">decided and coming</span></td></tr>
+<tr><td><strong>Bounded inline turns (<code>L-ACT-36</code>):</strong> sending to an idle pooled actor runs its turn immediately on the caller's worker thread (up to depth 4) inside its own recovery boundary.</td><td>Skips queue insertion and cross-core wake-up for request/reply pipelines.</td><td><span class="badge b-decided">decided and coming</span></td></tr>
+<tr><td><strong>Goose 2-instruction turn bump arenas (<code>B8</code>):</strong> marks a thread-local slab before each turn and resets the cursor in 1 store when the turn finishes (promoting only mutated <code>state</code> or sent values).</td><td>Temporary JSON records and strings built inside a turn allocate with zero RC traffic and free in <code>O(1)</code>.</td><td><span class="badge b-decided">decided and coming</span></td></tr>
 </tbody></table></div>
 
-<h2 id="sources" data-doc-purpose="Inspect the source references and background reading for this page.">Sources</h2>
+<h2 id="next" data-doc-purpose="Read the mailbox, long-turn and stopping concerns.">9. What happens when senders outrun a mailbox or a turn runs long?</h2>
+<p>What if ten fast producers hammer one slow actor? Hey won't drop messages behind your back and won't turn <code>send</code> into a blocking call that deadlocks actor rings. Instead, we pair <strong>Pony-style sender backpressure</strong> with a <strong>fail-fast mailbox ceiling</strong> (<code>C8</code>)—and both <span class="badge b-works">works today</span>!<sup><a href="#n5">5</a>,<a href="#n7">7</a></sup></p>
+
+<figure class="fig">
+<svg viewBox="0 0 320 358" role="img" aria-labelledby="d6t d6d">
+<title id="d6t">Two-stage mailbox overload defense: Pony-style sender backpressure plus C8 mailbox_ceiling</title>
+<desc id="d6d">Stage 1 (works today): when a receiver's backlog grows or it is queued without running yet, fast senders pause between batches so the receiver catches up without dropping mail. Stage 2 (works today): spawn Slow(mailbox_ceiling: 2) sets a hard bound (default 1,048,576); passing it fails only the overloaded actor with reason budget: mailbox_ceiling so its supervisor can restart it.</desc>
+<defs><marker id="ar6" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="arrowhead"/></marker></defs>
+<rect x="6" y="6" width="308" height="346" rx="12" class="box2"/>
+<text x="16" y="29" class="bold">Overload: throttle, then cap</text>
+<rect x="202" y="13" width="102" height="22" rx="11" class="good"/>
+<text x="253" y="28" text-anchor="middle" class="small bold t-good">works today</text>
+
+<rect x="18" y="48" width="284" height="114" rx="9" class="acc"/>
+<text x="28" y="71" class="bold">Stage 1: Scheduler backpressure</text>
+<text x="28" y="93" class="small">Fast senders outrun a queued receiver</text>
+<text x="28" y="114" class="small">Scheduler pauses senders until receiver</text>
+<text x="28" y="134" class="small">gets a turn (Pony muting; 0 drops)</text>
+<text x="28" y="152" class="small bold t-acc">send stays fire-and-forget; no deadlocks</text>
+
+<path d="M160 162 L160 190" class="badline" marker-end="url(#ar6)"/>
+<text x="168" y="181" class="small t-bad">if burst still passes ceiling</text>
+
+<rect x="18" y="192" width="284" height="144" rx="9" class="bad"/>
+<text x="28" y="215" class="bold">Stage 2: Hard mailbox_ceiling (C8)</text>
+<text x="28" y="238" class="mono">spawn Slow(mailbox_ceiling: 2)</text>
+<text x="28" y="260" class="small">Default ceiling: 1,048,576 queued msgs</text>
+<text x="28" y="281" class="small">Checked by receiver at turn start (0 send cost)</text>
+<text x="28" y="303" class="mono t-bad">budget: mailbox_ceiling</text>
+<text x="28" y="323" class="small bold t-bad">Fails receiver fast -&gt; supervisor acts</text>
+</svg>
+<figcaption>Figure 6. Soft backpressure smooths everyday bursts; <code>mailbox_ceiling</code> guarantees bounded RAM by failing the overloaded actor cleanly (<span class="badge b-works">works today</span>; design rationale in <a href="hey-actors-mailbox-limits-3.html">Actors 3</a>).</figcaption>
+</figure>
+
+<p>Try setting a tiny ceiling of <code>2</code> on a slow actor and firing four messages at it:</p>
+<p class="runlabel">mailbox_ceiling.hey</p><pre data-example="runnable" data-file="mailbox_ceiling.hey"><code>actor Slow
+  receive msg
+  sleep 40
+end
+
+program
+  let s = spawn Slow(mailbox_ceiling: 2)
+  let mon = monitor(s)
+  send s, 1
+  send s, 2
+  send s, 3
+  send s, 4
+  sleep 80
+  says monitor_info(mon).reason
+end</code></pre>
+<p class="runlabel">What you'll see</p><pre data-example="runnable" class="out"><code>$ hey mailbox_ceiling.hey
+hey: actor Slow (pid 1) passed its mailbox ceiling of 2
+budget: mailbox_ceiling (4 queued, ceiling 2)
+$ echo $?
+0</code></pre>
+
+<div class="scroll"><table>
+<thead><tr><th>Guardrail</th><th>How Hey handles it</th><th>Status</th></tr></thead><tbody>
+<tr><td>Fast senders outrunning a receiver</td><td>Scheduler pauses senders feeding an overloaded or unscheduled receiver until it takes a turn—zero dropped mail, no <code>try_send</code> boilerplate.</td><td><span class="badge b-works">works today</span></td></tr>
+<tr><td>Hard mailbox ceiling (<code>mailbox_ceiling: N</code>)</td><td>Default <code>1,048,576</code> messages (or custom <code>N &gt;= 1</code> on <code>spawn</code> / <code>supervise</code>). Checked on the receiver side at turn start so <code>send</code> pays zero lookup cost; past <code>N</code>, the receiver stops with <code>budget: mailbox_ceiling</code> and notifies monitors/supervisors.<sup><a href="#n7">7</a></sup></td><td><span class="badge b-works">works today</span></td></tr>
+<tr><td>CPU turn budgets &amp; bounded <code>stop</code> timeout</td><td>Compiler safepoints check a per-turn time budget (warning past soft limit, failing the turn past hard budget); <code>stop</code> and <code>Jobs.cancel</code> wait gracefully, then interrupt after 5 seconds and release owned handles.<sup><a href="#n8">8</a></sup></td><td><span class="badge b-decided">decided and coming</span></td></tr>
+<tr><td>Blocking C Foreign Function Interface (<code>FFI</code>) calls inside actors</td><td>Compile-time refusal of <code>blocking: true</code> native functions inside actor handlers and <code>Web.serve</code> routes (<code>L-ACT-37</code>)—offload blocking C calls to <code>Workers</code> or <code>Jobs</code> (<a href="hey-reference-native-code-and-c-8.html#limits">Reference 8</a>).</td><td><span class="badge b-decided">decided and coming</span></td></tr>
+</tbody></table></div>
+
+<h2 id="sources" data-doc-purpose="Inspect the source references and background reading for this page.">10. Where do these numbers and rulings come from?</h2>
 <ul>
-<li>Every <em>Works today</em> sample on this page is run by the documentation test.</li>
-<li>Rulings, with details in the <a href="hey-decisions.html">decision ledger</a>: fail fast, no catch; actor errors must not kill the process; a turn runs to completion; shared messages and inline turns; mailbox backpressure and ceiling; budgets and safe points.</li>
+<li>Every <span class="badge b-works">works today</span> example on this page is compiled and executed against <code>hey 0.99.613a</code> by <code>doc_examples_check.rb</code>.</li>
+<li><code>actor-spawn_million</code>, <code>actor-ring2</code>, <code>actor-ring100k</code>, and <code>actor-sleepers2000</code> measurements come from the <code>0.99.613a</code> <code>n=5</code> Linux <code>x86_64</code> and macOS Apple M5 Ultra scorecards (<a href="hey-reference-performance-10.html#score">Reference 10 §2</a>).</li>
+<li>Architectural rulings live in the <a href="hey-decisions.html">decision ledger</a>: fail-fast containment, run-to-completion turns, <code>await</code>, pooled supervision, mailbox backpressure + <code>C8</code> ceiling, inline turns, and safepoint budgets.</li>
 </ul>
 
-<h2 id="read-next" data-doc-purpose="Choose a related guide or reference to read next.">Read next</h2>
+<h2 id="read-next" data-doc-purpose="Choose a related guide or reference to read next.">Where should I go next?</h2>
 <ul>
-<li><a href="hey-reference-workers-jobs-streams-5.html">Reference 5: Workers, Jobs and streams</a>: when you want parallel work without identity or state.</li>
-<li><a href="hey-reference-distributed-and-clusters-6.html">Reference 6: Distributed Hey and clusters</a>: actors on other machines.</li>
-<li><a href="hey-compiler-from-source-to-native-1.html">How the Hey compiler turns source into native code</a>: where actor turns are compiled.</li>
-<li><a href="hey-decisions.html">Every Hey decision</a>: the rulings behind this page.</li>
+<li><a href="hey-reference-workers-jobs-streams-5.html">Reference 5: Workers, Jobs and streams</a> — stateless parallel fan-out, receipts, retries, and ordered pipelines.</li>
+<li><a href="hey-reference-distributed-and-clusters-6.html">Reference 6: Distributed Hey and clusters</a> — sending to and monitoring actors across machines over TLS.</li>
+<li><a href="hey-actors-million-actors-2.html">Actors 2: How Hey runs a million actors</a> — the M:N work-stealing scheduler, per-turn failure state, and Goose turn arenas in pictures.</li>
+<li><a href="hey-decisions.html">Every Hey decision</a> — the full engineering ledger behind actors and supervision.</li>
 </ul>
-<details><summary>Background reading</summary>
-<p>These articles explain the design choices behind this page. This page is the reference.</p>
+<details><summary>Optional design history (earlier actor decision briefs)</summary>
+<p>These compact decision explainers record how Hey weighed alternative scheduler and mailbox designs against Erlang, Go, Pony, and Tokio:</p>
 <ul>
-<li><a href="hey-actors-design-1.html">Designing Hey's actors</a></li>
-<li><a href="hey-actors-million-actors-2.html">How Hey runs a million actors</a></li>
-<li><a href="hey-actors-mailbox-limits-3.html">Should Hey's mailboxes have limits?</a></li>
+<li><a href="hey-actors-design-1.html">Actors 1: Why an idle Hey actor fits in 172 bytes</a></li>
+<li><a href="hey-actors-mailbox-limits-3.html">Actors 3: Why Hey throttles fast senders and caps runaway mailboxes</a></li>
 </ul></details>
 <section class="notes" id="notes" aria-labelledby="notes-h">
 <h2 id="notes-h" data-doc-purpose="Follow the evidence notes and qualifications attached to this page.">Notes</h2>
 <ol>
-<li id="n1">A failure ends only its own actor, Job attempt or request: 14d886.</li>
-<li id="n2">A runtime error in a web handler stops it and fails only its request with 500: 1bf9dc.</li>
-<li id="n3">Stack overflow fails fast with a named message instead of a crash: 057b49.</li>
-<li id="n4">A recovery jump releases an abandoned caller's frame owners: 509eca.</li>
-<li id="n5">A sender stops for a fan-in receiver that is queued but not running: 87dbc1.</li>
-<li id="n6"><code>await</code> ends the turn and a turn runs to completion: ledger rows L-ACT-14 and L-ACT-40.</li>
-<li id="n7">Backpressure plus a fail-fast mailbox ceiling: ledger row L-ACT-15.</li>
-<li id="n8">Budgets, safe points, stopping and cleanup: ledger rows L-ACT-17, L-ACT-20 to L-ACT-23 and L-ACT-35.</li>
+<li id="n1">A failure ends only its own actor, Job attempt, or request: commit <code>14d886</code>; verified across <code>0.99.613a</code> (<code>f92d7cc59</code>).</li>
+<li id="n2">A runtime error in a web handler fails only its request with HTTP 500: commit <code>1bf9dc</code>.</li>
+<li id="n3">Stack overflow unwinds at the MIR safepoint watermark instead of segfaulting the process: commit <code>057b49</code> + Linux <code>RLIMIT_STACK</code> bounds in <code>0.99.613a</code>.</li>
+<li id="n4">Recovery jumps release abandoned caller frame owners via <code>hey_frame_cleanup_unwind</code>: commit <code>509eca</code>.</li>
+<li id="n5">Senders pause when feeding a fan-in receiver that is queued or overloaded: commit <code>87dbc1</code>.</li>
+<li id="n6"><code>await handles, timeout_ms, tag</code> ends the turn and delivers <code>io_completion</code>: ledger rows <code>L-ACT-14</code> and <code>L-ACT-40</code> (<code>HeyMirLowering.hey</code> + <code>hey_rt_actors.c</code>).</li>
+<li id="n7">Pony-style backpressure plus fail-fast <code>mailbox_ceiling</code> (<code>C8</code>): ledger row <code>L-ACT-15</code> (<code>hey_rt_actors.c</code>).</li>
+<li id="n8">Per-turn CPU budgets, safepoints, and 5-second graceful-then-interrupt stopping: ledger rows <code>L-ACT-17</code>, <code>L-ACT-20..23</code>, and <code>L-ACT-35</code>.</li>
 </ol>
 </section>
 <p class="site-copyright" role="contentinfo" style="margin:2.5rem 0 0;padding-top:0.85rem;border-top:1px solid rgba(128,128,128,0.28);font-size:0.85rem;opacity:0.78">© 2014–2027 JayTeeSF. All rights reserved.</p>
