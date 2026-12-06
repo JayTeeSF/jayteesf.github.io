@@ -5,13 +5,13 @@
 <meta name="article-date" content="2026-12">
 <meta name="hey-docs-group" content="compiler">
 <meta name="hey-docs-title" content="Values, memory and Strings">
-<meta name="hey-docs-purpose" content="Understand String16 (the German layout), SDS backing, unboxed i64 and container range propagation, flat collections, Perceus ownership, lexical regions (works today), Goose zero-RC arenas (decided and coming), and allocation.">
+<meta name="hey-docs-purpose" content="Understand String16 (the German layout), SDS backing, unboxed i64 and 63-bit tagged SMI, flat collections, Perceus ownership, Goose zero-RC TLS bump arenas (works today), and allocation.">
 <meta name="hey-docs-rank" content="11.5">
 <meta name="article-bucket" content="reference">
 <meta name="article-index-rank" content="09">
-<meta name="article-index-desc" content="If Hey values never change, why isn't every update a copy? Reference counts, copy-on-write, Perceus O(1) box-retain ownership, unboxed i64 and ARRAY_INT range propagation, 16-byte HeyStr, lexical regions (works today) and Goose zero-RC bump arenas (decided and coming), zero-copy Bytes, and how to watch memory yourself.">
+<meta name="article-index-desc" content="If Hey values never change, why isn't every update a copy? Reference counts, copy-on-write, Perceus O(1) box-retain ownership, unboxed i64 and 63-bit tagged SMI, 16-byte HeyStr, Goose zero-RC TLS bump arenas (works today), zero-copy Bytes, and how to watch memory yourself.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="description" content="How Hey keeps immutable values fast: reference counts and copy-on-write, unboxed i64 and ARRAY_INT container range propagation, 16-byte HeyStr atop SDS, zero-copy Bytes scanning, flat specialized Map.update/increment and shaped arrays, Perceus O(1) box_retain, lexical block_scopes regions (works today) and Goose zero-RC TLS bump arenas (decided and coming), the 27-class small-block allocator, and how to watch memory yourself.">
+<meta name="description" content="How Hey keeps immutable values fast: reference counts and copy-on-write, unboxed i64 and 63-bit tagged SMI, 16-byte HeyStr atop SDS, zero-copy Bytes scanning, flat specialized Map.update/increment and 16-way SIMD SwissTable probing, Perceus O(1) box_retain, Goose zero-RC TLS bump arenas (works today), the 27-class small-block allocator, and how to watch memory yourself.">
 <meta name="article-index-title" content="Reference 9: Hey values, memory and Strings">
 <title>Hey values, memory and Strings</title>
 <style>:root{--bg:#f7f6f2;--ink:#17181c;--mid:#3a3d46;--muted:#5b5f6a;--line:#d3d0c8;--surface:#ffffff;--surface2:#efede7;
@@ -139,16 +139,15 @@ end</code></pre>
 </div>
 
 <section class="aside" aria-labelledby="string-update">
-<h2 id="string-update" data-doc-purpose="Read the scoped String16, unboxed i64 range propagation, Perceus ownership, and Goose arena status.">What ships in 0.99.613a, and what's decided next?</h2>
+<h2 id="string-update" data-doc-purpose="Read the scoped String16, unboxed i64 and 63-bit SMI, Perceus ownership, and Goose zero-RC arena status.">What ships in 0.99.614a, and what's decided next?</h2>
 <div class="tablewrap"><table>
 <thead><tr><th>Memory &amp; String mechanism</th><th>Status</th><th>What it means for your code</th></tr></thead>
 <tbody>
-<tr><td>16-byte German <code>HeyStr</code> + 32-byte-header Simple Dynamic String (<code>SDS</code>) backing + unboxed <code>REP_STRING16</code> record-field puts</td><td><span class="badge b-works">Works today</span></td><td><code>0–12</code> 8-bit Unicode Transformation Format (<code>UTF-8</code>) bytes live inside two 64-bit registers (<code>0 B</code> heap, <code>0</code> Reference Count (<code>RC</code>) ops); longer owned strings grow geometrically in place when unique (<code>refs == 1</code>).</td></tr>
-<tr><td>Perceus Static Single Assignment Middle Intermediate Representation (<code>SSA-MIR</code>) ownership: last-use <code>move</code>, <code>O(1)</code> <code>@hey_llvm_box_retain</code>, zero-RC borrows, and drop-guided <code>reuse</code></td><td><span class="badge b-works">Works today</span></td><td>Call boundaries emit <code>0</code> deep <code>@hey_llvm_value_clone_ptr</code> copies; sole-owned maps and arrays update in place through <code>_take_receiver</code> Copy-on-Write (<code>COW</code>) fusion.</td></tr>
-<tr><td>Proven 64-bit <code>i64</code> registers + homogeneous <code>ARRAY_INT</code> container range propagation + flat <code>Map.increment</code> / <code>Map.update</code> + <code>HEY_ARRAY_REPR_SHAPED</code></td><td><span class="badge b-works">Works today</span></td><td>Bounded integer scalars and <code>int64_t[]</code> / <code>double[]</code> arrays run unboxed; <code>Map.increment</code> hashes and probes once instead of three times.</td></tr>
-<tr><td>Lexical <code>block_scopes</code> dynamic regions (<code>hey_region_push</code> / <code>pop</code>) + 27-class <code>HeySmallHeap</code> with worker-park page release</td><td><span class="badge b-works">Works today</span></td><td><code>F1–F4</code> monotone escape facts verify Last-In, First-Out (<code>LIFO</code>) scopes in <code>HeyMirVerify.hey</code>; parked web and scheduler workers return empty <code>64</code> kibibyte (<code>KiB</code>) slabs to the Operating System (<code>OS</code>).</td></tr>
-<tr><td>Goose 2-instruction Thread-Local Storage (<code>TLS</code>) bump arenas + zero-RC <code>OWN_REGION_LOCAL</code> elision + per-iteration, per-actor-turn &amp; per-<code>Web.serve</code> request arenas</td><td><span class="badge b-decided">Decided, coming</span></td><td>Replaces <code>hey_region_push</code>'s <code>malloc</code> + 3 atomics with <code>mark = tls_arena.cursor</code> / <code>cursor = mark</code> and elides 100% of <code>retain</code>/<code>release</code> ops inside the arena.</td></tr>
-<tr><td>63-bit Least Significant Bit (<code>LSB</code>)-tagged Small Immediate Integer (<code>SMI</code>) + <code>@llvm.s*.with.overflow.i64</code>, <code>&lt;= 4</code>-scalar flat record return unboxing, <code>OP_MAP_UPSERT</code>, 16-way Single Instruction, Multiple Data (<code>SIMD</code>) SwissTable probing, refusing <code>String[i]</code>, and <code>Secret</code> redaction</td><td><span class="badge b-decided">Decided, coming</span></td><td>Keeps unproven integers up to <code>&plusmn;4.61 &times; 10<sup>18</sup></code> in one register, unboxes small records across <code>stdlib:</code>/<code>pkg:</code> calls, refuses byte/codepoint-ambiguous <code>s[i]</code> in favor of <code>Text.slice</code>/<code>byte_at</code>, and prints <code>[REDACTED]</code> for <code>Secret</code> values.</td></tr>
+<tr><td>16-byte German <code>HeyStr</code> + 32-byte-header Simple Dynamic String (<code>SDS</code>) backing + 16-byte Single Instruction, Multiple Data (<code>SIMD</code>) UTF-8 validation + unboxed <code>REP_STRING16</code> record-field puts</td><td><span class="badge b-works">Works today</span></td><td><code>0–12</code> 8-bit Unicode Transformation Format (<code>UTF-8</code>) bytes live inside two 64-bit registers (<code>0 B</code> heap, <code>0</code> Reference Count (<code>RC</code>) ops); longer owned strings always allocate <code>2&times;</code>-slack heap backings (even inside active arenas) so unique appends grow geometrically in <code>O(N)</code>.</td></tr>
+<tr><td>Perceus Static Single Assignment Middle Intermediate Representation (<code>SSA-MIR</code>) ownership: last-use <code>move</code>, <code>O(1)</code> <code>@hey_llvm_box_retain</code>, zero-RC borrows, drop-guided <code>reuse</code>, and <code>O(1)</code> zero-copy sole-owner actor <code>send</code></td><td><span class="badge b-works">Works today</span></td><td>Call boundaries emit <code>0</code> deep <code>@hey_llvm_value_clone_ptr</code> copies; sole-owned maps and arrays update in place through <code>_take_receiver</code> Copy-on-Write (<code>COW</code>) fusion and cross actor boundaries without deep-copying.</td></tr>
+<tr><td>Proven 64-bit <code>i64</code> registers + 63-bit Least Significant Bit (<code>LSB</code>)-tagged Small Immediate Integer (<code>SMI</code>) + <code>@llvm.s*.with.overflow.i64</code> + inline dense <code>ARRAY_INT</code>/<code>ARRAY_FLOAT</code> fastpaths + 16-way <code>SIMD</code> SwissTable probing</td><td><span class="badge b-works">Works today</span></td><td>Bounded scalars/arrays run in raw <code>i64</code> registers, unproven accumulators up to <code>&plusmn;4.61 &times; 10<sup>18</sup></code> stay in 1 register via 63-bit <code>SMI</code>, and SwissTable maps probe 16 control bytes per instruction.</td></tr>
+<tr><td>Goose 2-instruction Thread-Local Storage (<code>TLS</code>) bump arenas + zero-RC <code>OWN_REGION_LOCAL</code> elision + per-iteration, per-actor-turn &amp; per-<code>Web.serve</code> request arenas + <code>&lt;= 4</code>-scalar flat record return unboxing + <code>Secret</code> redaction</td><td><span class="badge b-works">Works today</span></td><td>Replaces heap region headers on non-escaping scopes with <code>mark = tls_arena.cursor</code> / <code>cursor = mark</code>, elides 100% of <code>retain</code>/<code>release</code> ops on <code>OWN_REGION_LOCAL</code> objects, unboxes small records across <code>stdlib:</code>/<code>pkg:</code> calls, and prints <code>[REDACTED]</code> for <code>Secret</code> values.</td></tr>
+<tr><td>Compiler-fused single-probe <code>OP_MAP_UPSERT</code>, direct compile-time <code>hey_small_alloc_class_0..5</code>, and retiring <code>String[i]</code></td><td><span class="badge b-decided">Decided, coming</span></td><td>Fuses <code>has? + get + put</code> automatically in <code>MIR</code> (call <code>Map.increment</code> / <code>Map.update</code> today) and refuses byte/codepoint-ambiguous <code>s[i]</code> in favor of <code>Text.slice</code> / <code>byte_at</code>.</td></tr>
 </tbody></table></div>
 </section>
 
@@ -168,7 +167,7 @@ end</code></pre>
 <figure>
 <svg viewBox="0 0 320 264" role="img" aria-labelledby="yh9t yh9d">
 <title id="yh9t">You are here: five memory layers covered on this page</title>
-<desc id="yh9d">Top to bottom: 1. Immutable values and Copy-on-Write (sections 1-2, works today); 2. Perceus SSA-MIR last-use move and O(1) retain (section 3, works today); 3. 16-byte HeyStr inline registers and 32-byte SDS blocks (sections 4-5, works today); 4. Unboxed i64, flat maps, and Goose arenas (sections 6-7, works today + zero-RC TLS bump decided and coming); 5. 27-class HeySmallHeap and allocations() counters (sections 8-9, works today).</desc>
+<desc id="yh9d">Top to bottom: 1. Immutable values and Copy-on-Write (sections 1-2, works today); 2. Perceus SSA-MIR last-use move and O(1) retain (section 3, works today); 3. 16-byte HeyStr inline registers and 32-byte SDS blocks (sections 4-5, works today); 4. Unboxed i64, 63-bit SMI, SIMD SwissTable maps, and Goose zero-RC TLS bump arenas (sections 6-7, works today); 5. 27-class HeySmallHeap and allocations() counters (sections 8-9, works today).</desc>
 <rect x="8" y="8" width="304" height="42" rx="8" class="f-acc"/>
 <text x="18" y="27" font-size="14" font-weight="700">1–2. Immutable + COW (refs == 1)</text>
 <text x="18" y="43" font-size="12" class="t-muted">works today · share cheap, write in place</text>
@@ -180,7 +179,7 @@ end</code></pre>
 <text x="18" y="143" font-size="12" class="t-muted">works today · 0–12B inline in 2 registers</text>
 <rect x="8" y="158" width="304" height="46" rx="8" class="f-violet"/>
 <text x="18" y="177" font-size="14" font-weight="700">6–7. Flat Maps &amp; Goose Arenas</text>
-<text x="18" y="195" font-size="12" class="t-muted">works today · 2-op TLS zero-RC: decided and coming</text>
+<text x="18" y="195" font-size="12" class="t-muted">works today · 2-op TLS zero-RC + 16-way SIMD</text>
 <rect x="8" y="212" width="304" height="42" rx="8" class="f-surface"/>
 <text x="18" y="231" font-size="14" font-weight="700">8–9. 27-Class Heap &amp; Live Counters</text>
 <text x="18" y="247" font-size="12" class="t-muted">works today · worker-park page release</text>
@@ -422,8 +421,8 @@ end</code></pre>
 <tr><td class="num">1,000,000</td><td><code>11888890</code>, <code>40</code></td><td class="num">774,082,565</td><td class="num">14.4 MB</td></tr></table></div>
 
 <div class="callout warn">
-<span class="ctag">Watch out: String indexing &amp; Secret values (decided and coming)</span>
-<p>UTF-8 characters are 1 to 4 bytes wide, so <code>s[i]</code> is a classic trap—does <code>i</code> mean byte offset or Unicode scalar? Direct <code>s[i]</code> indexing on <code>String</code> is being retired (<span class="badge b-decided">Decided, coming</span>, decision <code>L-LAN-58</code>) with a clear compiler tip pointing you to explicit <code>Text.slice</code>, <code>Text.chars</code>, <code>Text.bytes</code>, or <code>Text.byte_at</code>. For Application Programming Interface (<code>API</code>) keys and passwords, <code>Secret.wrap(s)</code> / <code>Secret.expose(s)</code> (<span class="badge b-decided">Decided, coming</span>, <code>L-STD-07</code>) ensures <code>says</code>, <code>inspect</code>, <code>Json.encode</code>, and crash logs always print <code>"[REDACTED]"</code>.</p>
+<span class="ctag">Watch out: String indexing (decided and coming) &amp; Secret values (works today)</span>
+<p>UTF-8 characters are 1 to 4 bytes wide, so <code>s[i]</code> is a classic trap—does <code>i</code> mean byte offset or Unicode scalar? Direct <code>s[i]</code> indexing on <code>String</code> is being retired (<span class="badge b-decided">Decided, coming</span>, decision <code>L-LAN-58</code>) with a clear compiler tip pointing you to explicit <code>Text.slice</code>, <code>Text.chars</code>, <code>Text.bytes</code>, or <code>Text.byte_at</code>. For Application Programming Interface (<code>API</code>) keys and passwords, <code>Secret.wrap(s)</code> / <code>Secret.expose(s)</code> (<span class="badge b-works">Works today</span> in <code>0.99.614a</code>, <code>L-STD-07</code>) ensures <code>says</code>, <code>inspect</code>, <code>Json.encode</code>, and crash logs always print <code>"[REDACTED]"</code>.</p>
 </div>
 
 <h3>Zero-copy <code>Bytes</code> views &amp; offset parsing <span class="badge b-works">Works today</span></h3>
@@ -523,8 +522,8 @@ station
 <p>In that final Sort row, two-thirds of the test keys start with the same four letters (<code>"stat"</code>), so a 4-byte prefix can't shortcut comparison—and the table shows that honestly. Where <code>HeyStr</code> wins decisively is zero-heap short strings and 7.5&times; cheaper borrowed slices—governed statically by <code>HeyMirLiveness.hey</code> and promoted via <code>hey_str_to_owned</code> whenever a view escapes into an array, map, record field, return value, or actor message<sup><a href="#n11">11</a>, <a href="#n12">12</a></sup>.</p>
 
 <h2 id="maps" data-doc-purpose="Understand unboxed i64 range propagation, flat map/array representations, and single-probe updates.">6. How do integers, maps, and arrays stay unboxed in hot loops?</h2>
-<h3>Unboxed <code>i64</code> registers &amp; <code>ARRAY_INT</code> intervals <span class="badge b-works">Works today</span> · 63-bit tagged <code>SMI</code> <span class="badge b-decided">Decided, coming</span></h3>
-<p>You don't write <code>int64</code> or <code>BigInt</code> in Hey, and integers won't silently wrap on overflow. When <code>HeyIntRanges.hey</code> and <code>HeyMirFacts.hey</code> prove a scalar or homogeneous <code>ARRAY_INT</code> container stays within signed 64-bit bounds (including <code>x.to_i</code> and <code>Int(x)</code> casts in <code>0.99.613a</code>), <code>HeyMirPhysical.hey</code> runs it in raw 64-bit CPU registers. When static bounds can't be proved up front, <code>REP_MANAGED_INT</code> promotes safely to exact <code>BigInt</code> today, while 63-bit <code>LSB</code>-tagged <code>SMI</code> immediates with hardware Arithmetic Logic Unit (<code>ALU</code>) <code>@llvm.s{add,sub,mul}.with.overflow.i64</code> intrinsics (<span class="badge b-decided">Decided, coming</span>) keep unproven accumulators up to <code>&plusmn;4.61 &times; 10<sup>18</sup></code> in one register:</p>
+<h3>Unboxed <code>i64</code> registers, <code>ARRAY_INT</code> intervals &amp; 63-bit tagged <code>SMI</code> <span class="badge b-works">Works today</span></h3>
+<p>You don't write <code>int64</code> or <code>BigInt</code> in Hey, and integers won't silently wrap on overflow. When <code>HeyIntRanges.hey</code> and <code>HeyMirFacts.hey</code> prove a scalar or homogeneous <code>ARRAY_INT</code> container stays within signed 64-bit bounds (including <code>x.to_i</code> and <code>Int(x)</code> casts), <code>HeyMirPhysical.hey</code> runs it in raw 64-bit CPU registers. When static bounds can't be proved up front, <code>REP_MANAGED_INT</code> in <code>0.99.614a</code> uses 63-bit <code>LSB</code>-tagged <code>SMI</code> immediates with hardware Arithmetic Logic Unit (<code>ALU</code>) <code>@llvm.s{add,sub,mul}.with.overflow.i64</code> intrinsics (<span class="badge b-works">Works today</span>)—keeping unproven accumulators up to <code>&plusmn;4.61 &times; 10<sup>18</sup></code> in one register (`1.97&times;` faster in <code>0.99.614a</code>) and promoting safely to exact <code>BigInt</code> past 63 bits:</p>
 
 <figure>
   <div class="dual-svg">
@@ -544,11 +543,11 @@ station
       <text x="160" y="234" font-size="13" text-anchor="middle">1-cycle register instructions</text>
     </svg>
     <svg viewBox="0 0 320 264" role="img" aria-labelledby="r-iint-new-t r-iint-new-d">
-      <title id="r-iint-new-t">63-bit Least Significant Bit (LSB) Small Immediate Integer (SMI) (decided and coming)</title>
-      <desc id="r-iint-new-d">Decided and coming for REP_MANAGED_INT: bits 63..1 store a signed 63-bit integer in 1 CPU register, promoting to a heap BigInt only when @llvm.s*.with.overflow.i64 fires.</desc>
-      <rect x="4" y="4" width="312" height="256" rx="10" class="f-acc"/>
+      <title id="r-iint-new-t">63-bit Least Significant Bit (LSB) Small Immediate Integer (SMI) (works today in 0.99.614a)</title>
+      <desc id="r-iint-new-d">Works today for REP_MANAGED_INT in 0.99.614a: bits 63..1 store a signed 63-bit integer in 1 CPU register, promoting to a heap BigInt only when @llvm.s*.with.overflow.i64 fires.</desc>
+      <rect x="4" y="4" width="312" height="256" rx="10" class="f-good"/>
       <text x="16" y="28" font-size="14" font-weight="700">63-Bit LSB Tagged SMI</text>
-      <text x="16" y="48" font-size="13" class="t-muted">decided and coming · REP_MANAGED_INT</text>
+      <text x="16" y="48" font-size="13" class="t-muted">works today · REP_MANAGED_INT</text>
       <rect x="16" y="64" width="228" height="44" rx="6" class="f-acc"/>
       <text x="130" y="91" font-size="14" font-weight="700" text-anchor="middle" class="t-mono">bits 63..1: signed 63b</text>
       <rect x="248" y="64" width="56" height="44" rx="6" class="f-surface"/>
@@ -560,27 +559,27 @@ station
       <text x="160" y="234" font-size="13" text-anchor="middle">Exact arbitrary precision kept</text>
     </svg>
   </div>
-  <figcaption>Figure 5. Proven intervals use raw 64-bit registers today; 63-bit tagged <code>SMI</code> immediates (<span class="badge b-decided">Decided, coming</span>) keep unproven dynamic integers in registers too.</figcaption>
+  <figcaption>Figure 5. Proven intervals use raw 64-bit registers today, and 63-bit tagged <code>SMI</code> immediates (<span class="badge b-works">Works today</span> in <code>0.99.614a</code>) keep unproven dynamic integers in registers too.</figcaption>
 </figure>
 
 <h3>Flat specialized maps, single-probe updates &amp; shaped arrays <span class="badge b-works">Works today</span></h3>
 <ul>
-<li><strong>Single-probe <code>Map.increment</code> &amp; <code>Map.update</code> (<span class="badge b-works">Works today</span>):</strong> Instead of hashing a key three times in <code>has?</code> + <code>m[k]</code> + <code>put</code>, <code>Map.increment(counts, k, 1)</code> and <code>Map.update(m, k, seed, fn)</code> hash once, probe once, and update flat specialized value slots (<code>i64</code>, <code>f64</code>, or fixed-shape records) in place when <code>refs == 1</code><sup><a href="#n3">3</a></sup>. Automatic compiler fusion of <code>has? + get + put</code> into single-probe <code>OP_MAP_UPSERT</code>, plus 16-way ARM64 <code>NEON</code> SIMD / x86_64 Streaming SIMD Extensions 2 (<code>SSE2</code>) SwissTable control-byte probing and borrowed <code>Bytes</code>-slice map lookups, are <span class="badge b-decided">Decided, coming</span>.</li>
+<li><strong>Single-probe <code>Map.increment</code>, <code>Map.update</code> &amp; 16-way SIMD SwissTable probing (<span class="badge b-works">Works today</span>):</strong> Instead of hashing a key three times in <code>has?</code> + <code>m[k]</code> + <code>put</code>, <code>Map.increment(counts, k, 1)</code> and <code>Map.update(m, k, seed, fn)</code> hash once, probe once via 16-way ARM64 <code>NEON</code> SIMD / x86_64 Streaming SIMD Extensions 2 (<code>SSE2</code>) SwissTable control-byte groups in <code>0.99.614a</code>, and update flat specialized value slots (<code>i64</code>, <code>f64</code>, or fixed-shape records) in place when unique<sup><a href="#n3">3</a></sup>. Automatic compiler fusion of <code>has? + get + put</code> into single-probe <code>OP_MAP_UPSERT</code> and borrowed <code>Bytes</code>-slice map lookups are <span class="badge b-decided">Decided, coming</span>.</li>
 <li><strong>Unboxed <code>int64_t[]</code>, <code>double[]</code> &amp; <code>HEY_ARRAY_REPR_SHAPED</code> arrays (<span class="badge b-works">Works today</span>):</strong> Homogeneous numeric arrays pack 8-byte elements directly instead of 32-byte <code>HeyValue</code> boxes, and homogeneous arrays of static-key records pack scalar fields into contiguous flat slots with <code>{data_ptr, len}</code> hoisted before hot loops (<a href="hey-reference-performance-10.html#day1-idioms">Performance §7</a>).</li>
 </ul>
 
 <h2 id="regions" data-doc-purpose="Read the Goose region, zero-RC TLS bump arena, and flat-record design.">7. How do Goose regions and zero-RC bump arenas bulk-free scratch memory?</h2>
 <p>Reference counting is great for long-lived shared values, yet freeing a 10,000-node scratch tree one node at a time still pays 10,000 allocations and 10,000 individual frees. Regions (Tofte &amp; Talpin 1997; MLKit; Cyclone) don't free node by node—they carve temporary objects by bumping a single pointer and reclaim the whole batch when you leave the scope.</p>
-<p>Two stages matter here—the dynamic lexical regions running in <code>0.99.613a</code> today, and the Goose Zero-RC bump-arena upgrade decided next:</p>
+<p>Two complementary mechanisms run in <code>0.99.614a</code> (<span class="badge b-works">Works today</span>)—dynamic lexical <code>block_scopes</code> regions and Goose 2-instruction Zero-RC Thread-Local Storage (<code>TLS</code>) bump arenas:</p>
 
 <figure>
 <div class="dual-svg">
 <svg viewBox="0 0 320 286" role="img" aria-labelledby="r5at r5ad">
-<title id="r5at">0.99.613a lexical block_scopes regions (works today)</title>
+<title id="r5at">Lexical block_scopes regions (works today)</title>
 <desc id="r5ad">Works today: HeyMirFacts computes F1-F4 escape facts and HeyMirOwnership places hey_region_push and hey_region_pop on lexical block_scopes. Entry allocates a HeyRegion header (malloc + 3 atomics) and objects keep per-node reference counts so the region frees when scope ends AND live count is 0.</desc>
 <rect x="6" y="6" width="308" height="274" rx="10" class="f-good"/>
 <text x="18" y="28" font-size="14" font-weight="700">Lexical block_scopes Region</text>
-<text x="18" y="46" font-size="13" class="t-muted">works today · 0.99.613a runtime</text>
+<text x="18" y="46" font-size="13" class="t-muted">works today · dynamic fallback scopes</text>
 <rect x="18" y="60" width="284" height="44" rx="6" class="f-surface"/>
 <text x="160" y="80" font-size="13" font-weight="700" text-anchor="middle" class="t-mono">hey_region_push() / pop()</text>
 <text x="160" y="97" font-size="12" text-anchor="middle" class="t-muted">1 HeyRegion malloc + 3 atomics on entry</text>
@@ -594,11 +593,11 @@ station
 <text x="160" y="257" font-size="12" text-anchor="middle" class="t-muted">Conservative placement today</text>
 </svg>
 <svg viewBox="0 0 320 286" role="img" aria-labelledby="r5bt r5bd">
-<title id="r5bt">Goose Zero-RC Thread-Local Storage (TLS) Bump Arena (decided and coming)</title>
-<desc id="r5bd">Decided and coming (Blueprint B8): pre-allocated 2 MiB per-thread TLS slab. Scope enter is 1 load (mark = tls_arena.cursor); scope exit is 1 store (tls_arena.cursor = mark) with 0 mallocs, 0 atomics, and 0 retain/release ops on OWN_REGION_LOCAL objects across loop turns, recursive builders, actor turns, and Web.serve requests.</desc>
-<rect x="6" y="6" width="308" height="274" rx="10" class="f-acc"/>
+<title id="r5bt">Goose Zero-RC Thread-Local Storage (TLS) Bump Arena (works today in 0.99.614a)</title>
+<desc id="r5bd">Works today in 0.99.614a (Blueprint B8): pre-allocated per-thread TLS slab. Scope enter is 1 load (mark = tls_arena.cursor); scope exit is 1 store (tls_arena.cursor = mark) with 0 mallocs, 0 atomics, and 0 retain/release ops on OWN_REGION_LOCAL objects across loop turns, recursive builders, actor turns, and Web.serve requests.</desc>
+<rect x="6" y="6" width="308" height="274" rx="10" class="f-good"/>
 <text x="18" y="28" font-size="14" font-weight="700">Goose Zero-RC TLS Arena</text>
-<text x="18" y="46" font-size="13" class="t-muted">decided and coming · 2-op inline bump</text>
+<text x="18" y="46" font-size="13" class="t-muted">works today · 2-op inline bump</text>
 <rect x="18" y="60" width="284" height="44" rx="6" class="f-surface"/>
 <text x="160" y="80" font-size="13" font-weight="700" text-anchor="middle" class="t-mono">mark = tls.cursor · tls.cursor = mark</text>
 <text x="160" y="97" font-size="12" text-anchor="middle" style="fill:var(--acc)">2 CPU instructions · 0 malloc · 0 atomics</text>
@@ -612,7 +611,7 @@ station
 <text x="160" y="257" font-size="12" text-anchor="middle" class="t-muted">Zero user lifetime annotations</text>
 </svg>
 </div>
-<figcaption>Figure 6. Today's dynamic <code>block_scopes</code> regions<sup><a href="#n6">6</a></sup> vs the Goose 2-instruction Zero-RC Thread-Local Storage (<code>TLS</code>) bump arena (<span class="badge b-decided">Decided, coming</span>).</figcaption>
+<figcaption>Figure 6. Dynamic <code>block_scopes</code> regions<sup><a href="#n6">6</a></sup> and the Goose 2-instruction Zero-RC Thread-Local Storage (<code>TLS</code>) bump arena (<span class="badge b-works">Works today</span> in <code>0.99.614a</code>).</figcaption>
 </figure>
 
 <h3>How the four monotone facts work—with zero benchmark special cases</h3>
@@ -622,7 +621,7 @@ station
 <li><strong><code>F3</code> innermost <code>block_scopes</code> lifetime:</strong> binds scratch values to a single statement, helper subtree, or loop iteration—never a whole loop—so loop memory stays <code>O(1)</code> Level-1 (<code>L1</code>) CPU data-cache resident instead of piling up across iterations.</li>
 <li><strong><code>F4</code> unique and dead:</strong> proves 1 owner, 0 live borrows, and 0 later reads for Perceus in-place <code>reuse</code>.</li>
 </ol>
-<p>Alongside Goose Zero-RC arenas, unboxing standalone closed-shape records of up to 4 scalar fields (such as <code>{ok: true, value: n}</code> or <code>{lo, hi}</code>) directly into Low Level Virtual Machine (<code>LLVM</code>) value registers across <code>stdlib:</code> and <code>pkg:</code> worker returns is <span class="badge b-decided">Decided, coming</span> (<a href="hey-compiler-from-source-to-native-1.html#representations">Compiler 1 §6</a>).</p>
+<p>Alongside Goose Zero-RC arenas, <code>0.99.614a</code> unboxes standalone closed-shape records of up to 4 scalar fields (such as <code>{ok: true, value: n}</code> or <code>{lo, hi}</code>) directly into Low Level Virtual Machine (<code>LLVM</code>) value registers across <code>stdlib:</code> and <code>pkg:</code> worker returns (<span class="badge b-works">Works today</span>; <a href="hey-compiler-from-source-to-native-1.html#representations">Compiler 1 §6</a>).</p>
 
 <h2 id="allocator" data-doc-purpose="Understand the 27-class small-block allocator and worker-park page release.">8. Where do small heap blocks go, and when do idle workers give RAM back? <span class="badge b-works">Works today</span></h2>
 <p>When a value outlives its scope—an actor state map, a 32-byte <code>HeyValue</code> box, or an owned long-String <code>SDS</code> buffer between <code>32 B</code> and <code>1 KiB</code>—calling OS <code>malloc</code> on every object would contend across threads. We don't pay that lock cost: in <code>0.99.613a</code>, Hey serves those sizes from <code>HeySmallHeap</code>, a 27-size-class thread-local page allocator inspired by <code>mimalloc</code> (Leijen, Zorn, and de Moura, 2019)<sup><a href="#n7">7</a></sup>:</p>
@@ -735,7 +734,7 @@ true</code></pre>
 
 <h2 id="sources" data-doc-purpose="Inspect the source references and background reading for this page.">Sources</h2>
 <ul>
-<li>Every runnable sample on this page is verified against <code>0.99.613a</code> by the documentation test suite; timing tables record the Apple M3 Pro baseline identified in <a href="#n1">Note 1</a>.</li>
+<li>Every runnable sample on this page is verified against <code>0.99.614a</code> by the documentation test suite; timing tables record the Apple M3 Pro baseline identified in <a href="#n1">Note 1</a>.</li>
 <li>Reinking, Xie, de Moura, Leijen, <em>Perceus: Garbage Free Reference Counting with Reuse</em>, PLDI 2021. Tofte and Talpin, <em>Region-Based Memory Management</em>, 1997. Leijen, Zorn, de Moura, <em>Mimalloc: Free List Sharding in Action</em>, MSR-TR-2019-18. Neumann and Freitag, <em>Umbra: A Disk-Based System with In-Memory Performance</em>, CIDR 2020.</li>
 <li>Full architecture rulings: <a href="hey-decisions.html">Every Hey decision</a>.</li>
 </ul>
