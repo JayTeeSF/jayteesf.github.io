@@ -6,14 +6,14 @@
 <meta name="article-date" content="2026-12">
 <meta name="hey-docs-group" content="concurrency">
 <meta name="hey-docs-title" content="How Hey runs a million actors">
-<meta name="hey-docs-purpose" content="See how Hey spawns 1,000,000 actors in 0.667 s (169 MiB RSS on Linux x86_64) on a shared M:N pool, contains crashes per turn, and designs Goose turn arenas (decided and coming, Blueprint B8).">
+<meta name="hey-docs-purpose" content="See how Hey 0.99.616a spawns 1,000,000 actors in 1.188 s (159.5 MiB RSS on Linux x86_64, #1 fastest beating Rust, Go, and Erlang/OTP 29.1.3) on a shared M:N pool with inline HeyMsgBatch mailboxes, 64 KB fiber stacks, Goose TLS turn arenas, and per-turn crash isolation.">
 <meta name="hey-docs-rank" content="21">
 <meta name="article-bucket" content="articles">
 <meta name="article-index-rank" content="11">
-<meta name="article-index-desc" content="Picture-first guide to Hey's actor runtime: 1,000,000 actors in 0.667 s (169 MiB RSS on Linux x86_64), M:N work stealing, pooled supervisors, fiber sleep, per-turn crash boundaries, and Goose turn arenas (decided and coming, Blueprint B8).">
+<meta name="article-index-desc" content="Picture-first guide to Hey 0.99.616a's actor runtime: #1 fastest 1,000,000 actors on Linux x86_64 in 1.188 s (159.5 MiB RSS), inline 16 B HeyMsgBatch mailboxes, 64 KB fiber stacks + madvise(MADV_FREE), M:N work stealing, pooled supervisors, F1 10 ms preemption, and Goose TLS turn arenas (works today).">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="description" content="How Hey spawns 1,000,000 actors in 0.667 s (169 MiB RSS on Linux x86_64) and 0.736 s (205 MiB on Apple M5 Ultra), isolates crashes per turn on shared worker threads, and plans Goose bump arenas (decided and coming, Blueprint B8) to free temporary turn allocations in O(1).">
-<meta name="article-desc" content="A picture-first explainer: how Hey fits 1,000,000 live actors into 169 MiB on Linux x86_64 (0.667 s) on one worker thread per CPU core, keeps crashes inside a single turn, and compares trade-offs across Erlang, Go, Pony, Swift, and Tokio.">
+<meta name="description" content="How Hey 0.99.616a spawns 1,000,000 actors in 1.188 s (159.5 MiB RSS on Linux x86_64 — #1 fastest of all 4 languages, beating Rust Tokio by 29%, Go by 53%, and Erlang/OTP 29.1.3 by 74%) and 1.013 s (211 MiB on Apple M5 Ultra), isolates crashes per turn on shared worker threads, and reclaims turn scratch in 2 instructions with Goose TLS arenas.">
+<meta name="article-desc" content="A picture-first explainer: how Hey 0.99.616a fits 1,000,000 live actors into 159.5 MiB on Linux x86_64 (1.188 s, #1 fastest of all 4 languages) with inline HeyMsgBatch mailboxes, 64 KB fiber stacks, madvise(MADV_FREE), and Goose TLS turn arenas.">
 <title>How Hey Runs a Million Actors</title>
 <style>
 :root{--bg:#f7f6f2;--ink:#17181c;--mid:#3a3d46;--muted:#5b5f6a;--line:#d3d0c8;--surface:#ffffff;--surface2:#efede7;
@@ -89,18 +89,18 @@ footer{margin-top:2.8rem;padding-top:1rem;border-top:1px solid var(--line);color
 <body>
 <nav class="hey-docs-nav" aria-label="Hey documentation"><a href="hey-docs-index.html">← Hey docs index</a><span aria-hidden="true">·</span><a href="hey-guide-start-here-first-steps-1.html">Start here: First steps (Guide 1)</a></nav>
 <main>
-<p class="eyebrow"><a href="index.html">&larr; Articles</a> · Actors 2 · toolchain 0.99.613a</p>
+<p class="eyebrow"><a href="index.html">&larr; Articles</a> · Actors 2 · toolchain 0.99.616a</p>
 <h1>How Hey runs a million actors on a handful of threads</h1>
 
-<p class="lede">Suppose you want one dedicated actor per live game room, connected WebSocket, or sensor feed—a million of them at the same time. If every actor grabbed an operating-system (<code>OS</code>) thread with a 2 MiB stack, you'd burn 2 TiB of virtual memory and hit the kernel ceiling near 4,096 threads before lunch. You don't pay for stacks you aren't using in Hey: in <code>0.99.613a</code>, spawning 1,000,000 live actors takes <strong>0.667 s</strong> and <strong>169 MiB</strong> of Resident Set Size (<code>RSS</code>) on Linux <code>x86_64</code>—and <strong>0.736 s</strong> (<strong>205 MiB</strong>) on macOS Apple M5 Ultra, beating both Go and Erlang.</p>
+<p class="lede">Suppose you want one dedicated actor per live game room, connected WebSocket, or sensor feed—a million of them at the same time. If every actor grabbed an operating-system (<code>OS</code>) thread with a 2 MiB stack, you'd burn 2 TiB of virtual memory and hit the kernel ceiling near 4,096 threads before lunch. You don't pay for stacks you aren't using in Hey: in <code>0.99.616a</code> (commit <code>fe191d7d4</code>, <code>n = 5</code>, <a href="../hey-bench-scorecard-0.99.616a.html">dual-host scorecard</a>), spawning 1,000,000 live actors takes <strong>1.188 s</strong> and <strong>159.5 MiB</strong> of Resident Set Size (<code>RSS</code>) on Linux <code>x86_64</code>—<strong>#1 fastest of all 4 languages</strong>, beating Rust Tokio <code>1.53.1</code> by 29% (<code>1.685 s</code> / <code>994 MiB</code>), Go <code>1.27.4</code> by 53% (<code>2.548 s</code> / <code>2,757 MiB</code>), and Erlang/OTP <code>29.1.3</code> by 74% (<code>4.606 s</code> / <code>3,024 MiB</code>)—and <strong>1.013 s</strong> (<strong>211.0 MiB</strong>) on macOS Apple M5 Ultra, beating Erlang/OTP 29 <strong>7/7</strong> on both hosts.</p>
 
 <section class="summary">
-<h2 id="short-version" data-doc-purpose="Get the runtime model, measured 1M-actor receipts, and remaining upgrades." style="border:0;margin:0 0 .45rem;padding:0;font-size:1.15rem">At a glance: what runs today vs what comes next</h2>
+<h2 id="short-version" data-doc-purpose="Get the runtime model, measured 1M-actor receipts, and remaining upgrades." style="border:0;margin:0 0 .45rem;padding:0;font-size:1.15rem">At a glance: what runs today in 0.99.616a vs what comes next</h2>
 <ul style="margin:0;padding-left:1.25rem">
-<li><span class="badge b-works">works today</span> <strong>Zero stack when idle (~172 B/actor):</strong> both <code>spawn</code> and <code>supervise</code> run as tiny heap records on one worker thread per central processing unit (<code>CPU</code>) core (<code>M:N</code> scheduling), with fiber-parked <code>sleep</code> and poller-backed <code>await</code>.</li>
-<li><span class="badge b-works">works today</span> <strong>Go-style work stealing + lock-free Multi-Producer, Single-Consumer (<code>MPSC</code>) mailboxes:</strong> each core drains a 4,096-slot local ring and steals half a busy neighbor's queue in one atomic step.</li>
-<li><span class="badge b-works">works today</span> <strong>Crash &amp; stack-overflow state lives on the turn, never the thread:</strong> a crashing or overflowing actor unwinds cleanly at its own boundary while thousands of neighbors on the same worker thread keep running.</li>
-<li><span class="badge b-decided">decided and coming</span> <strong>Zero-copy shared/moved local <code>send</code> + Goose 2-instruction turn arenas (Blueprint <code>B8</code>):</strong> hand off immutable arrays/records in <code>O(1)</code> and wipe per-turn scratch memory with one pointer store.</li>
+<li><span class="badge b-works">works today</span> <strong>Zero stack when idle (~172 B/actor) + <code>64 KB</code> default fiber stacks &amp; <code>madvise(MADV_FREE)</code>:</strong> both <code>spawn</code> and <code>supervise</code> run as tiny heap records on one worker thread per central processing unit (<code>CPU</code>) core (<code>M:N</code> scheduling), with fiber-parked <code>sleep</code> (cross-worker <code>sleep_heap</code> stealing, <code>F2</code>) and poller-backed <code>await</code>.</li>
+<li><span class="badge b-works">works today</span> <strong>Go-style work stealing + inline <code>&lt;= 16 B</code> <code>HeyMsgBatch</code> Vyukov <code>MPSC</code> mailboxes:</strong> each core drains a 4,096-slot local ring and steals half a busy neighbor's queue in one atomic step, keeping small payloads inline with zero per-message heap allocation.</li>
+<li><span class="badge b-works">works today</span> <strong>Per-turn crash isolation + <code>F1</code> 10 ms cooperative loop preemption + Goose 2-instruction <code>TLS</code> bump arenas (<code>B8</code>):</strong> crashing or overflowing actors unwind cleanly at their own boundary, tight loops yield via <code>HEY_PREEMPT_MS</code>, and non-escaping turn scratch reclaims in one pointer store.</li>
+<li><span class="badge b-decided">decided and coming</span> <strong>Zero-copy shared/moved local <code>send</code> for large containers + compile-time blocking-C refusal:</strong> hand off large immutable arrays/records in <code>O(1)</code> via atomic-RC promotion and refuse <code>blocking: true</code> C Foreign Function Interface (<code>FFI</code>) calls directly inside actors (<code>L-ACT-37</code>).</li>
 </ul>
 </section>
 
@@ -151,40 +151,40 @@ $ echo $?
 
 <svg viewBox="0 0 320 356" role="img" aria-labelledby="m2t m2d">
 <title id="m2t">Hey M:N pooled actors and supervisors sharing one worker per core</title>
-<desc id="m2d">Works today in 0.99.613a: 1,000,000 idle actors and pooled supervisors sit in memory (~172 B each, 0 stacks, 0 threads) while N worker threads (1 per CPU core) run turns for actors with mail.</desc>
+<desc id="m2d">Works today in 0.99.616a: 1,000,000 idle actors and pooled supervisors sit in memory (~172 B each, 0 idle stacks, 64 KB default fiber stacks + madvise(MADV_FREE)) while N worker threads (1 per CPU core) run turns for actors with mail.</desc>
 <rect x="6" y="6" width="308" height="344" rx="12" class="box2"/>
-<text x="16" y="29" class="bold t-good">Hey M:N Pool</text>
+<text x="16" y="29" class="bold t-good">Hey M:N Pool (0.99.616a)</text>
 <rect x="202" y="13" width="102" height="22" rx="11" class="good"/>
 <text x="253" y="28" text-anchor="middle" class="small bold t-good">works today</text>
 
 <rect x="18" y="48" width="284" height="110" rx="8" class="acc"/>
 <text x="28" y="70" class="bold">1,000,000 parked actor structs</text>
 <circle cx="36" cy="92" r="5" class="good"/><circle cx="54" cy="92" r="5" class="good"/><circle cx="72" cy="92" r="5" class="good"/><circle cx="90" cy="92" r="5" class="good"/><circle cx="108" cy="92" r="5" class="good"/><circle cx="126" cy="92" r="5" class="good"/><circle cx="144" cy="92" r="5" class="good"/><circle cx="162" cy="92" r="5" class="good"/><circle cx="180" cy="92" r="5" class="good"/><circle cx="198" cy="92" r="5" class="good"/>
-<text x="28" y="120" class="small">~172 B each: state slots + MPSC head/tail</text>
+<text x="28" y="120" class="small">~172 B each · inline &lt;=16 B HeyMsgBatch</text>
 <text x="28" y="142" class="small t-acc bold">Both spawn &amp; supervise run pooled!</text>
 
 <rect x="18" y="170" width="284" height="72" rx="8" class="box"/>
 <text x="28" y="192" class="bold">N worker threads (1 per CPU core)</text>
-<text x="28" y="214" class="small">Borrow worker C stack during turn,</text>
-<text x="28" y="232" class="small muted">release stack the instant turn ends</text>
+<text x="28" y="214" class="small">64 KB fiber stacks + madvise(MADV_FREE);</text>
+<text x="28" y="232" class="small muted">release worker C stack the instant turn ends</text>
 
 <rect x="18" y="256" width="284" height="78" rx="8" class="good"/>
-<text x="28" y="279" class="bold t-good">0.667 s · 169 MiB RSS (Linux x86_64)</text>
-<text x="28" y="301" class="small">0.736 s · 205 MiB RSS (Apple M5 Ultra)</text>
-<text x="28" y="321" class="small t-good">0% CPU while idle</text>
+<text x="28" y="279" class="bold t-good">1.188 s · 159.5 MiB RSS (#1 Linux)</text>
+<text x="28" y="301" class="small">1.013 s · 211.0 MiB RSS (Apple M5 Ultra)</text>
+<text x="28" y="321" class="small t-good">Beats Rust by 29% · Go 53% · Erlang 74%</text>
 </svg>
 </div>
-<figcaption>Figure 1. Dropping per-actor call stacks shrinks idle footprint ~15&times; below stackful goroutines and BEAM processes (<span class="badge b-works">works today</span>).</figcaption>
+<figcaption>Figure 1. Dropping per-actor call stacks shrinks idle footprint <code>6.2&times;</code> below Rust Tokio and <code>17–19&times;</code> below stackful goroutines and BEAM processes on Linux (<span class="badge b-works">works today</span>).</figcaption>
 </figure>
 
 <h2 id="how-the-worker-threads-share-the-work" data-doc-purpose="Read how work is distributed among runtime threads.">2. How do worker threads pass millions of messages without fighting over a lock?</h2>
-<p>Hey's earliest prototype funneled every <code>send</code> through one global mutex—so adding CPU cores made message passing <em>slower</em> instead of faster, because workers spent their time waiting on each other! Today's scheduler (<code>runtime/hey_rt_actors.c</code>) doesn't touch a global lock on the fast path; we combine Dmitry Vyukov's lock-free <code>MPSC</code> mailbox with Go's 1-item Last-In, First-Out (<code>LIFO</code>) hot slot and per-core work-stealing queues, outpacing both Go 1.27 and Erlang Open Telecom Platform (<code>OTP</code>) 28:</p>
+<p>Hey's earliest prototype funneled every <code>send</code> through one global mutex—so adding CPU cores made message passing <em>slower</em> instead of faster, because workers spent their time waiting on each other! Today's scheduler (<code>runtime/hey_rt_actors.c</code>) doesn't touch a global lock on the fast path; we combine Dmitry Vyukov's lock-free <code>MPSC</code> mailbox—upgraded in <code>0.99.616a</code> with inline <code>&lt;= 16 B</code> <code>HeyMsgBatch</code> payloads, <code>64 KB</code> default fiber stacks, and <code>madvise(MADV_FREE)</code>—with Go's 1-item Last-In, First-Out (<code>LIFO</code>) hot slot and per-core work-stealing queues, taking <strong>#1 fastest</strong> on Linux <code>spawn_million</code> and <code>ring100k</code> and beating Erlang Open Telecom Platform (<code>OTP</code>) 29 <strong>7/7</strong> on both macOS and Linux:</p>
 
 <figure class="fig">
 <div class="dual-svg">
 <svg viewBox="0 0 320 392" role="img" aria-labelledby="m3t m3d">
 <title id="m3t">Per-core work-stealing scheduler with Last-In, First-Out (LIFO) slot and 4,096-slot ring</title>
-<desc id="m3d">Works today: Each actor mailbox takes 1 atomic exchange per send (zero mutex). Worker 1 runs up to 64 messages per turn, checks its hot Last-In, First-Out (LIFO) runnext slot for cache locality, and pulls from a 4,096-slot lock-free ring. Idle Worker 2 steals half of Worker 1's ring in one atomic batch; idle Worker 3 parks in the kernel using 0 CPU.</desc>
+<desc id="m3d">Works today in 0.99.616a: Each actor mailbox takes 1 atomic exchange per send (zero mutex) with inline 16 B HeyMsgBatch payloads. Worker 1 runs up to 64 messages per turn, checks its hot Last-In, First-Out (LIFO) runnext slot for cache locality, and pulls from a 4,096-slot lock-free ring. Idle Worker 2 steals half of Worker 1's ring in one atomic batch; idle Worker 3 parks in the kernel using 0 CPU.</desc>
 <defs><marker id="m3a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="arrowhead"/></marker></defs>
 <rect x="6" y="6" width="308" height="380" rx="12" class="box2"/>
 <text x="16" y="29" class="bold">Inside the scheduler</text>
@@ -192,8 +192,8 @@ $ echo $?
 <text x="253" y="28" text-anchor="middle" class="small bold t-good">works today</text>
 
 <rect x="16" y="46" width="288" height="62" rx="8" class="box"/>
-<text x="26" y="68" class="bold">1. Vyukov MPSC mailbox</text>
-<text x="26" y="90" class="small">send = 1 atomic swap · 0 locks · 0 retries</text>
+<text x="26" y="68" class="bold">1. Vyukov MPSC + HeyMsgBatch</text>
+<text x="26" y="90" class="small">1 atomic swap · &lt;=16 B inline · 0 locks</text>
 
 <path d="M160 108 L160 128" class="line" marker-end="url(#m3a)"/>
 
@@ -210,47 +210,47 @@ $ echo $?
 <text x="26" y="282" class="bold">3. Idle Workers: steal, then park</text>
 <text x="26" y="304" class="small">Worker 2 grabs half of Worker 1's backlog</text>
 <text x="26" y="325" class="small">Worker 3 sleeps in OS kernel (0% CPU spin)</text>
-<text x="26" y="348" class="small t-good bold">No thundering-herd wakeups</text>
+<text x="26" y="348" class="small t-good bold">F2 cross-worker due sleep_heap stealing</text>
 </svg>
 
 <svg viewBox="0 0 320 392" role="img" aria-labelledby="m4t m4d">
-<title id="m4t">0.99.613a actor-spawn_million wall time and peak memory vs Go and Erlang</title>
-<desc id="m4d">Measured n=5 0.99.613a scorecard results for spawning 1,000,000 actors (works today): Hey Linux x86_64 takes 0.667 s and 169 MiB RSS; Hey macOS Apple M5 Ultra takes 0.736 s and 205 MiB RSS; Go 1.27.2 takes 1.031 s and 2,758 MiB RSS; Erlang OTP 28 takes 1.434 s and 3,284 MiB RSS.</desc>
+<title id="m4t">0.99.616a Linux x86_64 actor-spawn_million wall time and peak memory vs Rust, Go, and Erlang</title>
+<desc id="m4d">Measured n=5 0.99.616a Linux x86_64 scorecard results for spawning 1,000,000 actors (works today): Hey takes 1.188 s and 159.5 MiB RSS (#1 fastest of all 4 languages); Rust Tokio 1.53.1 takes 1.685 s and 994.4 MiB RSS; Go 1.27.4 takes 2.548 s and 2,756.6 MiB RSS; Erlang OTP 29.1.3 takes 4.606 s and 3,023.6 MiB RSS.</desc>
 <rect x="6" y="6" width="308" height="380" rx="12" class="box2"/>
-<text x="16" y="29" class="bold">1,000,000 actors (0.99.613a)</text>
+<text x="16" y="29" class="bold">1M actors · Linux (0.99.616a)</text>
 <rect x="202" y="13" width="102" height="22" rx="11" class="good"/>
 <text x="253" y="28" text-anchor="middle" class="small bold t-good">works today</text>
 
 <text x="18" y="56" class="small bold">Wall time (shorter is faster)</text>
-<rect x="18" y="64" width="132" height="26" rx="4" class="good"/>
-<text x="24" y="82" class="small bold">Hey Linux: 0.667 s</text>
+<rect x="18" y="64" width="73" height="26" rx="4" class="good"/>
+<text x="97" y="82" class="small bold t-good">Hey: 1.188 s (#1)</text>
 
-<rect x="18" y="96" width="146" height="26" rx="4" class="acc"/>
-<text x="24" y="114" class="small bold">Hey M5 Ultra: 0.736 s</text>
+<rect x="18" y="96" width="104" height="26" rx="4" class="acc"/>
+<text x="128" y="114" class="small">Rust Tokio: 1.685 s</text>
 
-<rect x="18" y="128" width="204" height="26" rx="4" class="warn"/>
-<text x="24" y="146" class="small">Go 1.27: 1.031 s</text>
+<rect x="18" y="128" width="157" height="26" rx="4" class="warn"/>
+<text x="24" y="146" class="small">Go 1.27.4: 2.548 s</text>
 
 <rect x="18" y="160" width="284" height="26" rx="4" class="box"/>
-<text x="24" y="178" class="small">Erlang OTP 28: 1.434 s</text>
+<text x="24" y="178" class="small">Erlang OTP 29.1.3: 4.606 s</text>
 
 <text x="18" y="214" class="small bold">Peak memory RSS (shorter is smaller)</text>
-<rect x="18" y="222" width="24" height="26" rx="4" class="good"/>
-<text x="50" y="240" class="small bold t-good">Hey Linux: 169 MiB</text>
+<rect x="18" y="222" width="15" height="26" rx="4" class="good"/>
+<text x="41" y="240" class="small bold t-good">Hey: 159.5 MiB (#1)</text>
 
-<rect x="18" y="254" width="28" height="26" rx="4" class="acc"/>
-<text x="54" y="272" class="small bold t-acc">Hey M5 Ultra: 205 MiB</text>
+<rect x="18" y="254" width="93" height="26" rx="4" class="acc"/>
+<text x="119" y="272" class="small">Rust: 994 MiB (6.2x)</text>
 
-<rect x="18" y="286" width="238" height="26" rx="4" class="warn"/>
-<text x="24" y="304" class="small">Go 1.27: 2,758 MiB (13.4x Hey)</text>
+<rect x="18" y="286" width="259" height="26" rx="4" class="warn"/>
+<text x="24" y="304" class="small">Go 1.27: 2,757 MiB (17.3x Hey)</text>
 
 <rect x="18" y="318" width="284" height="26" rx="4" class="bad"/>
-<text x="24" y="336" class="small">Erlang OTP 28: 3,284 MiB (16.0x Hey)</text>
+<text x="24" y="336" class="small">Erlang OTP 29: 3,024 MiB (19.0x)</text>
 
-<text x="18" y="368" class="small muted">Medians of 5 runs; ring100k: Hey 0.207 s vs Go 0.337 s</text>
+<text x="18" y="368" class="small muted">n=5 · ring100k #1 both hosts (0.260 s mac / 0.384 s Lin)</text>
 </svg>
 </div>
-<figcaption>Figure 2. Lock-free mailboxes + Go-style work stealing let Hey spawn and run 1,000,000 actors faster and in ~14&times; less random-access memory (<code>RAM</code>) than stackful runtimes (<span class="badge b-works">works today</span>; full methodology in <a href="hey-reference-performance-10.html#score">Reference 10 §2</a>).</figcaption>
+<figcaption>Figure 2. Inline <code>&lt;= 16 B</code> <code>HeyMsgBatch</code> mailboxes + Go-style work stealing make Hey <code>0.99.616a</code> <strong>#1 fastest of all 4 languages</strong> on Linux <code>spawn_million</code> (<code>1.188 s</code>, <code>159.5 MiB</code>) and <code>ring100k</code> (<code>0.384 s</code>), while macOS <code>actor-fanin</code> beats Rust Tokio by 26% (<code>1.141 s</code> vs <code>1.546 s</code>) (<span class="badge b-works">works today</span>; <a href="../hey-bench-scorecard-0.99.616a.html">0.99.616a scorecard</a> · <a href="hey-reference-performance-10.html#score">Reference 10 §2</a>).</figcaption>
 </figure>
 
 <div class="puzzle"><strong>What would you predict?</strong> Why does draining up to 64 queued messages per actor turn matter when one receiver gets hammered? Because you're only waking and scheduling that actor once for all 64 messages while its private <code>state</code> slots stay hot in L1 registers—and past 64 messages, it yields the worker thread fairly so neighbors don't starve and latency doesn't spike.</div>
@@ -261,7 +261,7 @@ $ echo $?
 <figure class="fig">
 <svg viewBox="0 0 320 356" role="img" aria-labelledby="m5t m5d">
 <title id="m5t">Per-turn error isolation on a shared worker thread</title>
-<desc id="m5d">Top (wrong design): thread-sticky error flag from B poisons innocent turns C and D. Bottom (Hey 0.99.613a, works today): Worker 4 runs Turn A (ok), Turn B crashes or overflows stack (unwinds B's frames via Mid-Level Intermediate Representation MIR cleanup, notifies B's supervisor), then Turn C and Turn D run cleanly on the same thread.</desc>
+<desc id="m5d">Top (wrong design): thread-sticky error flag from B poisons innocent turns C and D. Bottom (Hey 0.99.616a, works today): Worker 4 runs Turn A (ok), Turn B crashes or overflows stack (unwinds B's frames via Mid-Level Intermediate Representation MIR cleanup, notifies B's supervisor), then Turn C and Turn D run cleanly on the same thread.</desc>
 <rect x="6" y="6" width="308" height="344" rx="12" class="box2"/>
 <text x="16" y="29" class="bold">Shared thread, isolated failure</text>
 <rect x="202" y="13" width="102" height="22" rx="11" class="good"/>
@@ -290,17 +290,17 @@ $ echo $?
 </figure>
 
 <h2 id="problems-that-can-reach-many-actors-at-once" data-doc-purpose="Read failure modes that can affect multiple actors.">4. What about infinite loops, sleeps, slow sockets, and mailbox floods?</h2>
-<p>Crashing fast is easy to isolate; starving or flooding a shared thread pool is harder. Six cross-actor hazards can hit a shared pool, and four of them are already contained in <code>0.99.613a</code>:</p>
+<p>Crashing fast is easy to isolate; starving or flooding a shared thread pool is harder. Six cross-actor hazards can hit a shared pool, and five of them are already contained in <code>0.99.616a</code>:</p>
 
 <div class="scroll">
 <table>
-<thead><tr><th>Hazard</th><th>Behavior in <code>0.99.613a</code></th><th>Status</th></tr></thead>
+<thead><tr><th>Hazard</th><th>Behavior in <code>0.99.616a</code></th><th>Status</th></tr></thead>
 <tbody>
-<tr><td><strong>Actor calls <code>sleep ms</code></strong></td><td>Fiber parks on a timer wheel without holding a worker thread (2,000 sleeping actors finish a 100 ms sleep in <code>0.111 s</code>).</td><td><span class="badge b-works">works today</span></td></tr>
+<tr><td><strong>Actor calls <code>sleep ms</code></strong></td><td>Fiber parks on a timer wheel with <code>F2</code> cross-worker due <code>sleep_heap</code> stealing and <code>64 KB</code> default stacks + <code>madvise(MADV_FREE)</code> (120 sleeping actors finish a 100 ms sleep in <code>0.108 s</code> macOS / <code>0.106 s</code> Linux; 2,000 sleepers finish in <code>0.116 s</code> macOS / <code>0.138 s</code> Linux).</td><td><span class="badge b-works">works today</span></td></tr>
 <tr><td><strong>Actor waits on socket or pipe input/output (<code>I/O</code>)</strong></td><td><code>await handles, timeout_ms, tag</code> registers with <code>kqueue</code>/<code>epoll</code> and ends the turn immediately; readiness arrives as <code>io_completion</code>.</td><td><span class="badge b-works">works today</span></td></tr>
 <tr><td><strong>Fast senders flood one slow mailbox</strong></td><td>Scheduler pauses fast senders (Pony muting), and <code>spawn A(mailbox_ceiling: N)</code> fails the overloaded actor fast with <code>budget: mailbox_ceiling</code>.</td><td><span class="badge b-works">works today</span></td></tr>
 <tr><td><strong>Deep recursion overflows the stack</strong></td><td><code>MIR</code> safepoint watermark check unwinds only that actor turn (honoring <code>RLIMIT_STACK</code> on Linux <code>glibc</code>/<code>musl</code>).</td><td><span class="badge b-works">works today</span></td></tr>
-<tr><td><strong>Tight CPU loop hogs a worker core</strong></td><td>Siblings get stolen onto other cores today; safepoint per-turn CPU time budgets + 5 s graceful-then-interrupt <code>stop</code> stop runaway loops automatically.</td><td><span class="badge b-decided">decided and coming</span></td></tr>
+<tr><td><strong>Tight CPU loop hogs a worker core</strong></td><td><code>F1</code> 10 ms cooperative loop preemption (<code>HEY_PREEMPT_MS</code>) via monitor-armed <code>hey_safepoint_armed</code> yields busy loops fairly while siblings steal onto free cores; hard per-turn CPU termination budgets remain queued next.</td><td><span class="badge b-works">works today</span></td></tr>
 <tr><td><strong>Blocking C Foreign Function Interface (<code>FFI</code>) call inside an actor</strong></td><td>Manifest <code>blocking: true</code> metadata refuses direct blocking C calls inside actors at compile time (<code>L-ACT-37</code>)—route them to <code>Workers</code> or <code>Jobs</code>.</td><td><span class="badge b-decided">decided and coming</span></td></tr>
 </tbody>
 </table>
@@ -318,48 +318,48 @@ $ echo $?
 <tr><td><strong>Pony</strong></td><td class="yes">yes</td><td class="part">no exceptions</td><td class="no">no</td><td class="no">batch only</td><td class="yes">yes (caps)</td><td class="part">Ownership and Reference Counting for Actors (<code>ORCA</code>) GC</td></tr>
 <tr><td><strong>Swift actors</strong></td><td class="yes">yes</td><td class="part">typed throws</td><td class="no">no</td><td class="no">cooperative</td><td class="part">Sendable</td><td class="part">atomic Automatic Reference Counting (<code>ARC</code>)</td></tr>
 <tr><td><strong>Rust Tokio</strong></td><td class="yes">yes</td><td class="part">JoinError catch</td><td class="no">library</td><td class="part">coop budget</td><td class="yes">ownership move</td><td class="yes">Resource Acquisition Is Initialization (<code>RAII</code>) drop</td></tr>
-<tr><td><strong>Hey <code>0.99.613a</code></strong></td><td class="yes">yes (~172 B)</td><td class="yes">yes (+ stack)</td><td class="yes">yes, on pool</td><td class="part">decided and coming</td><td class="part">scalars/inline str</td><td class="part">Perceus Reference Counting (<code>RC</code>)</td></tr>
-<tr><td><strong>Hey next</strong></td><td class="yes">yes</td><td class="yes">yes</td><td class="yes">yes, on pool</td><td class="yes">safepoint budget</td><td class="yes">atomic-RC + move</td><td class="yes">Goose 2-op arena</td></tr>
+<tr><td><strong>Hey <code>0.99.616a</code></strong></td><td class="yes">yes (~172 B)</td><td class="yes">yes (+ stack)</td><td class="yes">yes, on pool</td><td class="yes">yes (10 ms <code>F1</code>)</td><td class="part">&lt;=16 B inline batch</td><td class="yes">Goose 2-op arena</td></tr>
+<tr><td><strong>Hey next</strong></td><td class="yes">yes</td><td class="yes">yes</td><td class="yes">yes, on pool</td><td class="yes">+ hard CPU cap</td><td class="yes">atomic-RC + move</td><td class="yes">Goose + SROA</td></tr>
 </tbody>
 </table>
 </div>
 
-<h2 id="regions-an-actor-s-memory-freed-in-one-step" data-doc-purpose="Read the actor-region memory design in its historical context.">6. How do Goose turn arenas reclaim scratch memory in two instructions?</h2>
-<p>Erlang makes actor turns and crashes cheap by giving each process a bump-allocated heap it can throw away whole—though you pay for message copies and a garbage collector. In Hey, you'll get that same <code>O(1)</code> bulk free <em>without</em> a garbage collector through <strong>Goose Thread-Local Storage (<code>TLS</code>) bump arenas</strong> (<span class="badge b-decided">decided and coming</span>, blueprint <code>B8</code>), where values that don't escape the turn skip reference counting altogether:</p>
+<h2 id="regions-an-actor-s-memory-freed-in-one-step" data-doc-purpose="Read the actor-region memory design and how Goose TLS bump arenas run today.">6. How do Goose turn arenas reclaim scratch memory in two instructions?</h2>
+<p>Erlang makes actor turns and crashes cheap by giving each process a bump-allocated heap it can throw away whole—though you pay for message copies and a garbage collector. In Hey, you get that same <code>O(1)</code> bulk free <em>without</em> a garbage collector through <strong>Goose Thread-Local Storage (<code>TLS</code>) bump arenas</strong> (<span class="badge b-works">works today</span>, blueprint <code>B8</code>, upgraded in <code>0.99.616a</code> with <code>@region</code> polymorphism and multi-exit Zero-RC), where values that don't escape the turn skip reference counting altogether:</p>
 
 <figure class="fig">
 <div class="dual-svg">
 <svg viewBox="0 0 320 352" role="img" aria-labelledby="m6t m6d">
-<title id="m6t">Today's per-object Perceus reference counting inside an actor turn</title>
-<desc id="m6d">Works today in 0.99.613a: temporary records and strings built during an actor turn allocate from HeySmallHeap and drop individually at turn exit via Perceus RC.</desc>
+<title id="m6t">Escaping values managed by per-object Perceus reference counting</title>
+<desc id="m6d">Works today in 0.99.616a: escaping records, actor state, and sent payloads allocate from HeySmallHeap and drop deterministically via Perceus RC with zero GC pauses.</desc>
 <rect x="6" y="6" width="308" height="340" rx="12" class="box2"/>
-<text x="16" y="29" class="bold">Per-object Perceus RC</text>
+<text x="16" y="29" class="bold">Escaping values: Perceus RC</text>
 <rect x="202" y="13" width="102" height="22" rx="11" class="good"/>
 <text x="253" y="28" text-anchor="middle" class="small bold t-good">works today</text>
 
 <rect x="18" y="48" width="284" height="176" rx="8" class="box"/>
 <text x="28" y="70" class="bold">Shared size-class heap</text>
-<rect x="28" y="84" width="76" height="32" rx="5" class="acc"/><text x="66" y="105" text-anchor="middle" class="small">temp rec</text>
+<rect x="28" y="84" width="76" height="32" rx="5" class="acc"/><text x="66" y="105" text-anchor="middle" class="small">state rec</text>
 <rect x="116" y="84" width="76" height="32" rx="5" class="warn"/><text x="154" y="105" text-anchor="middle" class="small">other actor</text>
-<rect x="204" y="84" width="84" height="32" rx="5" class="acc"/><text x="246" y="105" text-anchor="middle" class="small">temp slice</text>
+<rect x="204" y="84" width="84" height="32" rx="5" class="acc"/><text x="246" y="105" text-anchor="middle" class="small">sent slice</text>
 <rect x="28" y="128" width="76" height="32" rx="5" class="warn"/><text x="66" y="149" text-anchor="middle" class="small">other actor</text>
-<rect x="116" y="128" width="76" height="32" rx="5" class="acc"/><text x="154" y="149" text-anchor="middle" class="small">temp map</text>
+<rect x="116" y="128" width="76" height="32" rx="5" class="acc"/><text x="154" y="149" text-anchor="middle" class="small">state map</text>
 <text x="28" y="188" class="small">Compiler proves exact Perceus drops;</text>
-<text x="28" y="208" class="small muted">each dead temporary freed 1 by 1</text>
+<text x="28" y="208" class="small muted">escaping values freed deterministically</text>
 
 <rect x="18" y="238" width="284" height="92" rx="8" class="good"/>
 <text x="28" y="261" class="bold">Deterministic, 0 GC pauses</text>
 <text x="28" y="283" class="small">Short strings (&lt;=12 B) cost 0 heap bytes</text>
-<text x="28" y="305" class="small muted">Next: collapse N temporary drops into 1 store</text>
+<text x="28" y="305" class="small muted">Turn-local scratch moves to Goose slab -&gt;</text>
 </svg>
 
 <svg viewBox="0 0 320 352" role="img" aria-labelledby="m7t m7d">
 <title id="m7t">Goose 2-instruction TLS bump arena resetting at the end of an actor turn</title>
-<desc id="m7d">Decided and coming (B8): Worker marks tls_arena.cursor (1 load) before step(). Escape analysis marks turn-local temporaries OWN_REGION_LOCAL (eliding 100% of RC dup/drop), promotes mutated state or sent payloads, and resets tls_arena.cursor (1 store) at turn end.</desc>
+<desc id="m7d">Works today (0.99.616a, B8 + @region polymorphism): Worker marks tls_arena.cursor (1 load) before step(). Escape analysis marks turn-local temporaries OWN_REGION_LOCAL (eliding 100% of RC dup/drop across multi-exit paths), promotes mutated state or sent payloads, and resets tls_arena.cursor (1 store) at turn end.</desc>
 <rect x="6" y="6" width="308" height="340" rx="12" class="box2"/>
 <text x="16" y="29" class="bold">Goose TLS turn arena</text>
-<rect x="174" y="13" width="132" height="22" rx="11" class="acc"/>
-<text x="240" y="28" text-anchor="middle" class="small bold t-acc">decided and coming</text>
+<rect x="202" y="13" width="102" height="22" rx="11" class="good"/>
+<text x="253" y="28" text-anchor="middle" class="small bold t-good">works today</text>
 
 <rect x="18" y="48" width="284" height="176" rx="8" class="acc"/>
 <text x="28" y="70" class="bold">Contiguous worker bump slab</text>
@@ -369,31 +369,31 @@ $ echo $?
 <rect x="200" y="104" width="88" height="32" rx="5" class="box"/><text x="244" y="125" text-anchor="middle" class="small">temp map</text>
 <text x="28" y="158" class="small t-acc bold">OWN_REGION_LOCAL: 0 RC dup · 0 RC drop</text>
 <text x="28" y="180" class="mono">tls_arena.cursor = mark  # 1 store!</text>
-<text x="28" y="204" class="small muted">Escaping state/send values promoted safely</text>
+<text x="28" y="204" class="small muted">@region polymorphism + multi-exit Zero-RC</text>
 
 <rect x="18" y="238" width="284" height="92" rx="8" class="good"/>
 <text x="28" y="261" class="bold t-good">2 instructions · O(1) bulk reclaim</text>
-<text x="28" y="283" class="small">Replaces hey_region_push malloc + 3 atomics</text>
-<text x="28" y="305" class="small t-good">Same arena powers Web.serve requests!</text>
+<text x="28" y="283" class="small">Powers actor turns, W11 bintrees (0.79x C),</text>
+<text x="28" y="305" class="small t-good">and 303.6k req/s Web.serve requests!</text>
 </svg>
 </div>
-<figcaption>Figure 4. Interprocedural escape summaries let non-escaping turn scratch bump-allocate with zero reference-count traffic and vanish in one pointer reset (<a href="hey-reference-values-memory-and-strings-9.html">Reference 9</a>).</figcaption>
+<figcaption>Figure 4. Interprocedural escape summaries and Goose <code>@region</code> polymorphism let non-escaping turn scratch bump-allocate with zero reference-count traffic and vanish in one pointer reset (<span class="badge b-works">works today</span>; <a href="hey-reference-values-memory-and-strings-9.html">Reference 9</a>).</figcaption>
 </figure>
 
-<h2 id="where-each-piece-stands" data-doc-purpose="Check the implementation status recorded by this earlier essay.">7. Where does every piece of the million-actor runtime stand?</h2>
+<h2 id="where-each-piece-stands" data-doc-purpose="Check the live 0.99.616a implementation status of the million-actor runtime.">7. Where does every piece of the million-actor runtime stand in 0.99.616a?</h2>
 <div class="scroll">
 <table>
 <thead><tr><th>Runtime capability</th><th>Status</th></tr></thead>
 <tbody>
-<tr><td>Per-core M:N scheduler, 4,096-slot work-stealing rings, and lock-free Vyukov MPSC mailbox</td><td><span class="badge b-works">works today</span></td></tr>
+<tr><td>Per-core M:N scheduler, 4,096-slot work-stealing rings, lock-free Vyukov MPSC + inline <code>&lt;= 16 B</code> <code>HeyMsgBatch</code> mailboxes</td><td><span class="badge b-works">works today</span></td></tr>
 <tr><td>Pooled <code>supervise</code> trees (<code>HEY_ACTOR_MODEL_POOLED_SUPERVISOR</code>—zero extra OS threads)</td><td><span class="badge b-works">works today</span></td></tr>
-<tr><td>Fiber-parked <code>sleep</code> and poller-backed <code>await handles, timeout_ms, tag</code></td><td><span class="badge b-works">works today</span></td></tr>
-<tr><td>Per-turn crash isolation + safepoint stack-overflow containment</td><td><span class="badge b-works">works today</span></td></tr>
+<tr><td>Fiber-parked <code>sleep</code> (<code>64 KB</code> default stacks, <code>madvise(MADV_FREE)</code>, <code>F2</code> cross-worker <code>sleep_heap</code> stealing) and poller-backed <code>await</code></td><td><span class="badge b-works">works today</span></td></tr>
+<tr><td>Per-turn crash isolation, safepoint stack-overflow containment, and <code>F1</code> 10 ms cooperative loop preemption (<code>HEY_PREEMPT_MS</code>)</td><td><span class="badge b-works">works today</span></td></tr>
 <tr><td>Pony-style sender backpressure + fail-fast <code>mailbox_ceiling</code> (<code>C8</code>)</td><td><span class="badge b-works">works today</span></td></tr>
-<tr><td>1,000,000 actors in <code>0.667 s</code> / <code>169 MiB</code> RSS (Linux <code>x86_64</code>) &amp; <code>0.736 s</code> / <code>205 MiB</code> (Apple M5 Ultra)</td><td><span class="badge b-works">works today</span></td></tr>
-<tr><td>Zero-copy atomic-RC sharing + unique-owner move for local <code>Array</code>/<code>Record</code> messages</td><td><span class="badge b-decided">decided and coming</span></td></tr>
-<tr><td>Bounded inline turns on idle receivers (<code>L-ACT-36</code>) + safepoint CPU time budgets (<code>L-ACT-20..23</code>)</td><td><span class="badge b-decided">decided and coming</span></td></tr>
-<tr><td>Goose 2-instruction TLS bump arenas per actor turn and Hypertext Transfer Protocol (<code>HTTP</code>) request (<code>B8</code>)</td><td><span class="badge b-decided">decided and coming</span></td></tr>
+<tr><td>Goose 2-instruction TLS bump arenas (<code>B8</code>) + <code>@region</code> polymorphism &amp; multi-exit Zero-RC per actor turn and HTTP request</td><td><span class="badge b-works">works today</span></td></tr>
+<tr><td>1,000,000 actors in <strong><code>1.188 s</code> / <code>159.5 MiB</code></strong> RSS (#1 Linux <code>x86_64</code>) &amp; <code>1.013 s</code> / <code>211.0 MiB</code> (Apple M5 Ultra); beats Erlang/OTP 29 7/7 on both hosts</td><td><span class="badge b-works">works today</span></td></tr>
+<tr><td>Zero-copy atomic-RC sharing + unique-owner move for large local <code>Array</code>/<code>Record</code> messages</td><td><span class="badge b-decided">decided and coming</span></td></tr>
+<tr><td>Bounded inline turns on idle receivers (<code>L-ACT-36</code>) + hard per-turn CPU termination budgets (<code>L-ACT-20..23</code>)</td><td><span class="badge b-decided">decided and coming</span></td></tr>
 </tbody>
 </table>
 </div>
@@ -410,12 +410,12 @@ $ echo $?
 <h2 id="sources" data-doc-purpose="Inspect the source references and background reading for this page.">9. Sources &amp; where to read next</h2>
 <ul>
   <li><strong>Live Hey usage &amp; syntax:</strong> <a href="hey-reference-actors-and-failure-4.html">Reference 4: Actors and failure</a> and <a href="hey-reference-workers-jobs-streams-5.html">Reference 5: Workers, Jobs and streams</a>.</li>
-  <li><strong>Measured <code>0.99.613a</code> scorecards:</strong> <a href="hey-reference-performance-10.html#score">Reference 10: Performance §2</a> (5-run medians on Linux <code>x86_64</code> and Apple M5 Ultra, commit <code>f92d7cc59</code>).</li>
+  <li><strong>Measured <code>0.99.616a</code> scorecards:</strong> <a href="../hey-bench-scorecard-0.99.616a.html"><code>0.99.616a</code> dual-host interactive scorecard</a> (<a href="../hey-bench-scorecard.html">latest</a>) &amp; <a href="hey-reference-performance-10.html#score">Reference 10: Performance §2</a> (5-run medians on Apple M5 Ultra and dedicated Hetzner <code>ccx33</code> Linux <code>x86_64</code>, commit <code>fe191d7d4</code>, <code>tree=3cc8edbc1</code>, <code>170 PASS / 0 FAIL</code> on both hosts).</li>
   <li><strong>External runtime literature:</strong> <a href="https://golang.org/s/go11sched">Dmitry Vyukov's Scalable Go Scheduler Design</a>, <a href="https://tokio.rs/blog/2019-10-scheduler">Tokio's work-stealing scheduler writeup</a>, <a href="https://blog.stenmans.org/theBeamBook/">Erik Stenman's BEAM Book</a>, <a href="https://www.ponylang.io/media/papers/orca_gc_and_type_system_co-design_for_actor_languages.pdf">Clebsch et al. (ORCA, OOPSLA 2017)</a>, and <a href="https://xnning.github.io/papers/perceus.pdf">Reinking et al. (Perceus, PLDI 2021)</a>.</li>
 </ul>
 
 <footer>
-  Actors 2 · verified against <code>hey 0.99.613a</code>. Companion decision briefs: <a href="hey-actors-design-1.html">Actors 1 (172-byte design)</a> · <a href="hey-actors-mailbox-limits-3.html">Actors 3 (mailbox ceilings)</a>.
+  Actors 2 · verified against <code>hey 0.99.616a</code>. Companion decision briefs: <a href="hey-actors-design-1.html">Actors 1 (172-byte design)</a> · <a href="hey-actors-mailbox-limits-3.html">Actors 3 (mailbox ceilings)</a>.
   <p class="site-copyright" style="margin-top:0.75rem;font-size:0.85rem;opacity:0.78">© 2014–2027 JayTeeSF. All rights reserved.</p>
 </footer>
 </main>

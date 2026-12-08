@@ -5,13 +5,13 @@
 <meta name="article-date" content="2026-12">
 <meta name="hey-docs-group" content="compiler">
 <meta name="hey-docs-title" content="The compiler: source to native">
-<meta name="hey-docs-purpose" content="Follow Hey's 0.99.615a zero-cruft eight-stage Pure-IR compiler: tokens and Core AST, HIR call-instance typing, MIR-SSA affine/2-ptr BCE, 4096-iter safepoint strip-mining, ThinLTO target attrs, urem, dense bool arrays, immortal int constants, shape_ic, Perceus + Goose TLS arenas, and verified LLVM SSA.">
+<meta name="hey-docs-purpose" content="Follow Hey's 0.99.616a zero-cruft eight-stage Pure-IR compiler: Goose @region polymorphism (__reg clones), escape-proven alloca + LLVM SROA, loop-invariant COW hoisting + direct i64[] GEP + llvm.assume BCE, cached 30-bit wyhash strings, Perceus object-spread reuse, Linux x86_64 ThinLTO parity, and modular 7-member libhey_rt.a.">
 <meta name="hey-docs-rank" content="10">
 <meta name="article-bucket" content="compiler">
 <meta name="article-index-rank" content="01">
-<meta name="article-index-desc" content="Hey's 0.99.615a zero-cruft eight-stage Pure-IR compiler: Core AST, HIR #TypeTuple workers, MIR-SSA affine/2-ptr BCE, 4096-iter safepoint strip-mining, ThinLTO target attrs, urem, dense bool arrays, immortal ints, shape_ic, Goose TLS arenas, and verified LLVM SSA.">
+<meta name="article-index-desc" content="Hey's 0.99.616a zero-cruft eight-stage Pure-IR compiler: Goose @region polymorphism (__reg clones, W11 bintrees 0.79x C), escape-proven alloca + LLVM SROA, loop-invariant COW hoisting + direct i64[] GEP + llvm.assume BCE, cached 30-bit wyhash strings, Perceus object-spread reuse, and verified LLVM SSA.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="description" content="How Hey 0.99.615a turns unannotated source into native binaries (0.90x C macOS / 1.06x C Linux shootout): eight Pure-IR stages, affine/2-ptr BCE, 4096-iter safepoint strip-mining, ThinLTO target attrs, urem, dense bool arrays, immortal int constants, shape_ic, Goose zero-RC TLS arenas, and verified LLVM SSA.">
+<meta name="description" content="How Hey 0.99.616a turns unannotated source into native binaries: eight Pure-IR stages, Goose @region polymorphism (__reg clones, W11 bintrees 0.79x C), escape-proven entry-block alloca + LLVM SROA, loop-invariant COW hoisting + direct i64[] GEP + llvm.assume BCE, cached 30-bit wyhash strings, devirtualized Map.update, Perceus object-spread reuse, and Linux x86_64 ThinLTO parity.">
 <meta name="article-index-title" content="Compiler 1: How the Hey compiler turns source into native code">
 <title>How the Hey compiler turns source into native code</title>
 <style>
@@ -135,7 +135,7 @@ a:focus-visible,summary:focus-visible{outline:3px solid var(--link);outline-offs
 <div class="wrap">
 <p class="eyebrow"><a href="index.html">&larr; Articles</a> · Compiler 1 of 6: From source to native</p>
 <h1>How the Hey compiler turns source into native code</h1>
-<p><strong>Stages 1–8 unified Pure Intermediate Representation (<code>IR</code>) pipeline, Beat Rust MIR passes, <code>&lt;=4</code>-scalar record unbox &amp; Goose Thread-Local Storage (<code>TLS</code>) bump arenas (<code>0.99.615a</code>):</strong> <span class="chip chip-ok">works today</span> · <strong><code>OP_MAP_UPSERT</code> &amp; Static Native ABI v2:</strong> <span class="chip chip-next">decided and coming</span></p>
+<p><strong>Stages 1–8 unified Pure Intermediate Representation (<code>IR</code>) pipeline, Goose <code>@region</code> polymorphism, escape-proven <code>alloca</code>/<code>SROA</code> &amp; loop-invariant <code>COW</code> hoisting (<code>0.99.616a</code>):</strong> <span class="chip chip-ok">works today</span> · <strong><code>OP_MAP_UPSERT</code> &amp; Static Native ABI v2:</strong> <span class="chip chip-next">decided and coming</span></p>
 <p class="lede">You write an unannotated Hey function — no <code>: Int</code> parameter tags, no lifetime <code>'a</code> markers, no borrow <code>&amp;</code> sigils. You run <code>hey build</code>, and out comes a native binary where loop counters live in 64-bit CPU registers, short strings stay in two registers with zero heap bytes, and dead records reuse their memory in place. By the end of this page, you'll be able to point at any line of Hey and trace what each of the compiler's eight stages proves about it.</p>
 
 <div class="code-block">
@@ -167,14 +167,21 @@ end</code></pre>
 <ul>
 <li><strong>C/Rust-grade throughput (<code>ops/sec</code>):</strong> Unboxed 64-bit scalars, two-register 16-byte German Strings (<code>HeyStr</code> atop Simple Dynamic Strings, <code>SDS</code>), direct <code>linkonce_odr</code> register workers, and bounded pointer sharing keep hot loops in registers and the Level-1 instruction cache (<code>L1-I</code>) warm.</li>
 <li><strong>Minimum retired CPU instructions:</strong> Range intervals prove when arbitrary-precision <code>Int</code> math fits signed 64-bit hardware adds and multiplies, while owner-scoped borrows read strings and records with zero atomic reference-count (<code>RC</code>) traffic.</li>
-<li><strong>Flat <code>1x</code> peak RAM:</strong> Short strings (<code>&lt;= 12</code> bytes) allocate zero heap bytes, Perceus <code>reuse</code> updates unique cells in place without <code>2x</code> memory spikes, immortal small integer constants eliminate dynamic constant churn, and Goose 2-instruction per-iteration <code>TLS</code> bump-arena cursor reset with <code>OWN_REGION_LOCAL</code> zero-<code>RC</code> elision plus lexical <code>block_scopes</code> arenas reclaim scratch at scope exit (<span class="chip chip-ok">works today</span> in <code>0.99.615a</code>).</li>
+<li><strong>Flat <code>1x</code> peak RAM:</strong> Short strings (<code>&lt;= 12</code> bytes) allocate zero heap bytes, Perceus <code>reuse</code> (including object-spread reuse in <code>0.99.616a</code>) updates unique cells in place without <code>2x</code> memory spikes, escape-proven entry-block <code>alloca</code> + LLVM Scalar Replacement of Aggregates (<code>SROA</code>) erases small non-escaping records/Results into registers, and Goose <code>@region</code> polymorphism (<code>__reg</code> clones) with multi-exit zero-<code>RC</code> elision and loop-reset marks reclaims scratch at scope exit (<span class="chip chip-ok">works today</span> in <code>0.99.616a</code>).</li>
 </ul>
 </section>
 
 <section class="note good" aria-labelledby="implementation-scope">
-<h2 id="implementation-scope" data-doc-purpose="Separate tested native compiler passes from the remaining consolidation work.">What runs today in 0.99.615a vs what's coming next</h2>
-<p><strong>Shipping in <code>0.99.615a</code> (<span class="chip chip-ok">works today</span>, commit <code>14bef6ef1</code>):</strong> Every execution mode — <code>hey FILE.hey</code>, <code>hey build</code>, <code>hey test</code>, and interactive <code>hey</code> / <code>hey -i</code> sessions — runs through one eight-stage Pure-IR pipeline in <code>tools/hey_selfc_pipeline.hey</code> (<code>resolve-source -&gt; emit-hir -&gt; lower-mir -&gt; analyze-mir -&gt; plan-mir -&gt; own-mir -&gt; verify-mir -&gt; emit-llvm</code>) under a strict zero-cruft ratchet (<code>TOTAL count=0 budget=0</code>). Automated gate checks verify 18/18 hermetic release gates (including TSan/ASan, tvOS, and Android), closed integer enum dispatch across High-Level and Mid-Level Intermediate Representation (<code>HIR</code>/<code>MIR</code>) passes, and ABI metadata carried right on <code>ExternDef</code> nodes. On top of the <code>0.99.613a</code> Pure-IR cutover and <code>0.99.614a</code> Goose 2-op zero-<code>RC</code> <code>TLS</code> bump arenas, 63-bit <code>SMI</code> immediates, and <code>&lt;= 4</code>-scalar flat record unboxing, <code>0.99.615a</code> ships the <strong>Beat Rust</strong> compiler passes: <strong>affine and 2-pointer Bounds-Check Elimination (<code>BCE</code>)</strong>, <strong>4,096-iteration safepoint strip-mining</strong> with monitor-armed <code>hey_safepoint_armed</code> (enabling <code>F1</code> 10 ms cooperative preemption without stalling vector loops), <strong><code>ThinLTO</code> target attributes</strong>, unsigned remainder (<code>urem</code>) for proven non-negative operands, <strong>dense unboxed <code>Bool</code> arrays</strong>, <strong>immortal small integer constants</strong>, <strong>inline record <code>shape_ic</code></strong> caches, <code>wyhash</code> 16-way <code>SIMD</code> SwissTable maps, zero-box string ops, and native ASCII <code>Text.lower</code>/<code>Text.upper</code> fast paths — driving macOS shootout geomean to <strong><code>0.90&times; C</code></strong> (10% faster than <code>-O3</code> C) and Linux to <strong><code>1.06&times; C</code></strong>. Pure-C11 <code>bootstrap.c</code> + <code>stdlib/HeyMirC.hey</code> (<a href="hey-bootstrap-from-c-1.html">Bootstrap 1</a>) prove a byte-identical <code>stage2 == stage3</code> self-hosting fixed point. You can inspect real stage dumps in <a href="hey-compiler-output-walkthrough-2.html#native-hir-capture">Compiler 2</a>.</p>
-<p><strong>Queued on the exact same MIR seam (<span class="chip chip-next">decided and coming</span>):</strong> Compiler-fused single-probe <code>OP_MAP_UPSERT</code> for <code>has? + get + put</code> patterns, direct compile-time <code>hey_small_alloc_class_0..5</code> size-class emission, scalar replacement of non-escaping MIR aggregates (<code>SROA</code>), and Static Native ABI v2 (<code>import 'native:pkg'</code>).</p>
+<h2 id="implementation-scope" data-doc-purpose="Separate tested native compiler passes from the remaining consolidation work.">What runs today in 0.99.616a vs what's coming next</h2>
+<p><strong>Shipping in <code>0.99.616a</code> (<span class="chip chip-ok">works today</span>, commit <code>fe191d7d4</code>):</strong> Every execution mode — <code>hey FILE.hey</code>, <code>hey build [--dev|--release|--emit-bc]</code>, <code>hey test</code>, and the instant LLVM 23.1.6 On-Request Compilation (<code>ORC</code>) <code>LLJIT</code> interactive REPL (<code>hey</code> / <code>hey -i</code>) — runs through one eight-stage Pure-IR pipeline in <code>tools/hey_selfc_pipeline.hey</code> (<code>resolve-source -&gt; emit-hir -&gt; lower-mir -&gt; analyze-mir -&gt; plan-mir -&gt; own-mir -&gt; verify-mir -&gt; emit-llvm</code>) under a strict zero-cruft ratchet (<code>TOTAL count=0 budget=0</code>) with a content-addressed <code>.heymod</code> prelude/module cache (<code>stdlib/HeyModuleCache.hey</code>) and modular 7-member ThinLTO runtime archive (<code>libhey_rt.a</code>). Building on <code>0.99.614a</code>–<code>0.99.615a</code>'s Beat Rust passes, <code>0.99.616a</code> adds five major MIR/LLVM and runtime breakthroughs:</p>
+<ul>
+  <li><strong>Goose <code>@region</code> polymorphism (<code>__reg</code> clones) + multi-exit Zero-RC + loop-reset marks:</strong> Recursive constructors and helpers compile region-polymorphic <code>__reg</code> clones that allocate directly into a caller's TLS bump arena with zero reference-count traffic across all exit paths — driving macOS <code>W11 bintrees</code> down to <strong><code>0.79&times; C</code></strong> (21% faster than <code>-O3</code> C and 24% faster than Rust!).</li>
+  <li><strong>Escape-proven entry-block <code>alloca</code> + LLVM <code>SROA</code>:</strong> Small non-escaping records and <code>Result</code> values lower to entry-block stack slots so LLVM's Scalar Replacement of Aggregates erases them completely into CPU registers (zero heap allocations).</li>
+  <li><strong>Loop-invariant COW uniqueness hoisting + direct <code>i64[]</code> GetElementPtr (<code>GEP</code>) + <code>llvm.assume</code> <code>BCE</code>:</strong> Overflow-free preheader bounds and hoisted uniqueness checks eliminate inner-loop COW/bounds checks — verified differentially with <code>HEY_DEBUG_BOUNDS=1</code>, dropping <code>W6 fannkuch</code> from <code>1.66&times;</code> to <strong><code>1.14&times; C</code></strong> and cutting <code>W12 nqueens</code> peak RSS by <strong><code>-93%</code></strong>.</li>
+  <li><strong>Cached 30-bit <code>wyhash</code> on strings, devirtualized single-probe <code>Map.update</code>, zero-copy <code>Streams.fold_lines</code>, and Perceus object-spread reuse:</strong> Cuts <code>1brc-single-1m</code> from <code>7.23&times;</code> to <strong><code>3.57&times; C</code></strong> and brings <code>1brc-dict-k2000</code> to <strong><code>1.00&times; C</code></strong>.</li>
+  <li><strong>Linux <code>x86_64</code> ThinLTO parity, inline <code>&lt;= 16 B</code> actor <code>HeyMsgBatch</code> mailboxes, and <code>64 KB</code> default fiber stacks:</strong> Keeps cross-host codegen and actor messaging lean across both macOS <code>arm64</code> and Linux <code>x86_64</code>.</li>
+</ul>
+<p><strong>Queued on the exact same MIR seam (<span class="chip chip-next">decided and coming</span>):</strong> Compiler-fused single-probe <code>OP_MAP_UPSERT</code> for <code>has? + get + put</code> patterns, direct compile-time <code>hey_small_alloc_class_0..5</code> size-class emission, and Static Native ABI v2 (<code>import 'native:pkg'</code>).</p>
 </section>
 
 <nav class="toc" aria-label="Contents"><strong>Contents</strong>
@@ -220,7 +227,7 @@ end</code></pre>
 <p><strong>What you'll see:</strong> Run <code>hey ssa_sum_bytes.hey</code> and it prints <code>329</code> (<code>72 + 101 + 121 + 33</code>).</p>
 </div>
 <p>What happens inside the CPU on each byte? If Hey called <code>Bytes.at</code> and <code>+</code> across an opaque precompiled C object (<code>runtime.o</code>) using 32-byte heap-boxed <code>HeyValue</code> structs, each byte would burn 40 to 90 instructions of tag checks, reference-count updates, and pointer reloads — and LLVM wouldn't be able to hoist a single load out of the loop. Instead, Hey lowers both your loop and <code>stdlib/Bytes.hey</code> into <strong>Static Single Assignment (<code>SSA</code>)</strong> form, where no virtual register is ever mutated twice. Each step defines a fresh numbered value (<code>%sum_0</code>, <code>%sum_1</code>, <code>%i_1</code>), and the loop header becomes a parameterized block (a <code>phi</code> join) taking incoming registers from the entry edge and back-edge.</p>
-<p><strong>What would you predict?</strong> When we deleted C helper wrappers and rewrote standard library operations in pure Hey, did tight caller loops get slower or faster? Check both paths below — because an opaque C shim hides memory aliasing from LLVM, moving stdlib code into <code>MIR-SSA -&gt; LLVM SSA</code> alongside Link-Time Optimization (<code>LTO</code> / <code>ThinLTO</code>) <code>PAL</code> bitcode with matching target attributes lets LLVM inline it straight into caller registers, run Loop-Invariant Code Motion (<code>LICM</code>), prove affine and 2-pointer Bounds-Check Elimination (<code>BCE</code>), and strip-mine safepoints every 4,096 iterations against <code>hey_safepoint_armed</code> so Single Instruction, Multiple Data (<code>SIMD</code>) auto-vectorization runs unobstructed (<span class="chip chip-ok">works today</span> in <code>0.99.615a</code>).</p>
+<p><strong>What would you predict?</strong> When we deleted C helper wrappers and rewrote standard library operations in pure Hey, did tight caller loops get slower or faster? Check both paths below — because an opaque C shim hides memory aliasing from LLVM, moving stdlib code into <code>MIR-SSA -&gt; LLVM SSA</code> alongside Link-Time Optimization (<code>LTO</code> / <code>ThinLTO</code>) <code>libhey_rt.a</code> bitcode (now with full Linux <code>x86_64</code> ThinLTO parity!) lets LLVM inline it straight into caller registers, run Loop-Invariant Code Motion (<code>LICM</code>), hoist loop-invariant Copy-on-Write (<code>COW</code>) uniqueness checks with direct <code>i64[]</code> <code>GEP</code> + <code>llvm.assume</code> <code>BCE</code>, and strip-mine safepoints every 4,096 iterations against <code>hey_safepoint_armed</code> so Single Instruction, Multiple Data (<code>SIMD</code>) auto-vectorization runs unobstructed (<span class="chip chip-ok">works today</span> in <code>0.99.616a</code>).</p>
 
 <figure>
   <div class="dual-svg">
@@ -254,11 +261,11 @@ end</code></pre>
     </svg>
 
     <svg role="img" viewBox="0 0 320 456" aria-labelledby="svg-mirssa-title svg-mirssa-desc">
-      <title id="svg-mirssa-title">0.99.615a MIR-SSA to LLVM SSA with ThinLTO target attrs and 4096-iter safepoint strip-mining</title>
-      <desc id="svg-mirssa-desc">In 0.99.615a (works today): 1. Loop-Invariant Code Motion (LICM) hoists data_ptr and len once before the loop; 2. Sealed Static Single Assignment (SSA) phi registers, affine/2-ptr Bounds-Check Elimination (BCE), and 4096-iteration safepoint strip-mining drop inner bounds branches and unlock SIMD vectorization; 3. Proven scalar and ARRAY_INT i64 intervals, urem, and ThinLTO target attributes keep math in CPU registers across the 16-unit C11 OS PAL.</desc>
+      <title id="svg-mirssa-title">0.99.616a MIR-SSA to LLVM SSA with ThinLTO parity, COW hoisting, and llvm.assume BCE</title>
+      <desc id="svg-mirssa-desc">In 0.99.616a (works today): 1. Loop-Invariant Code Motion (LICM) and loop-invariant COW uniqueness hoisting move pointer, length, and uniqueness checks into the preheader; 2. Sealed Static Single Assignment (SSA) phi registers, direct i64[] GEP + llvm.assume Bounds-Check Elimination (BCE), and 4096-iteration safepoint strip-mining drop inner bounds branches and unlock SIMD vectorization; 3. Proven scalar and ARRAY_INT i64 intervals, escape-proven alloca/SROA, and ThinLTO parity keep math in CPU registers across the modular 7-member libhey_rt.a.</desc>
       <rect x="4" y="4" width="312" height="448" rx="12" fill="var(--surface-alt)" stroke="var(--ok-border)" stroke-width="1.8"/>
       <text x="16" y="28" fill="var(--ok-ink)" font-size="14" font-weight="700">MIR-SSA -&gt; LLVM (works today)</text>
-      <text x="16" y="48" fill="var(--ink-muted)" font-size="13.5">Registers + 16-unit C11 PAL</text>
+      <text x="16" y="48" fill="var(--ink-muted)" font-size="13.5">Registers + 7-member libhey_rt.a</text>
 
       <rect x="14" y="62" width="292" height="86" rx="8" fill="var(--surface)" stroke="var(--ok-border)"/>
       <text x="24" y="84" fill="var(--ink)" font-size="14" font-weight="700">1. Hoist View Once (LICM)</text>
@@ -279,11 +286,11 @@ end</code></pre>
 
       <rect x="14" y="368" width="292" height="76" rx="8" fill="var(--ok-bg)" stroke="var(--ok-border)"/>
       <text x="160" y="391" text-anchor="middle" fill="var(--ok-ink)" font-size="14" font-weight="700">CPU Regs · 0B Heap · ThinLTO</text>
-      <text x="160" y="412" text-anchor="middle" fill="var(--ok-ink)" font-size="13">Affine/2-ptr BCE + 4096 strip-mine</text>
-      <text x="160" y="432" text-anchor="middle" fill="var(--ok-ink)" font-size="13">works today in 0.99.615a</text>
+      <text x="160" y="412" text-anchor="middle" fill="var(--ok-ink)" font-size="13">COW hoist + GEP + llvm.assume BCE</text>
+      <text x="160" y="432" text-anchor="middle" fill="var(--ok-ink)" font-size="13">works today in 0.99.616a</text>
     </svg>
   </div>
-  <figcaption><strong>Figure · Why pure-Hey <code>MIR-SSA -&gt; LLVM SSA</code> beats boxed C shims (<span class="chip chip-ok">works today</span>):</strong> C helpers behind a boxed <code>HeyValue</code> ABI force heap churn and blindfold loop optimization; pure-Hey stdlib code compiled through <code>SSA</code> inlines into caller CPU registers with <code>LICM</code>, affine/2-pointer <code>BCE</code>, 4,096-iteration safepoint strip-mining, and cached <code>ThinLTO</code> <code>PAL</code> bitcode with matching target attributes (<span class="chip chip-ok">works today</span> in <code>0.99.615a</code>).</figcaption>
+  <figcaption><strong>Figure · Why pure-Hey <code>MIR-SSA -&gt; LLVM SSA</code> beats boxed C shims (<span class="chip chip-ok">works today</span>):</strong> C helpers behind a boxed <code>HeyValue</code> ABI force heap churn and blindfold loop optimization; pure-Hey stdlib code compiled through <code>SSA</code> inlines into caller CPU registers with <code>LICM</code>, loop-invariant COW hoisting, direct <code>i64[]</code> <code>GEP</code> + <code>llvm.assume</code> <code>BCE</code>, 4,096-iteration safepoint strip-mining, and modular 7-member <code>ThinLTO</code> <code>libhey_rt.a</code> parity on macOS and Linux (<span class="chip chip-ok">works today</span> in <code>0.99.616a</code>).</figcaption>
 </figure>
 
 <table class="glance-table" aria-label="Compiler optimizations unlocked by MIR-SSA and ThinLTO OS PAL">
@@ -296,24 +303,24 @@ end</code></pre>
   </thead>
   <tbody>
     <tr>
-      <td data-label="Capability"><strong>Register <code>i64</code>, <code>urem</code>, immortal small ints &amp; <code>ARRAY_INT</code> intervals</strong></td>
-      <td data-label="What MIR-SSA Proves"><code>HeyIntRanges</code> + <code>HeyMirFacts</code> prove exact <code>[lo..hi]</code> intervals across scalars, <code>Bytes.at</code> (<code>[0..255]</code>), non-negative remainder operands, unboxed <code>to_i</code>/<code>Int(x)</code> casts, and homogeneous <code>ARRAY_INT</code> element reads (<span class="chip chip-ok">works today</span>)</td>
-      <td data-label="What LLVM Emits">1-cycle <code>add</code>/<code>sub</code>/<code>mul i64</code>, unsigned <code>urem</code> (for proven non-negative remainders), unboxed <code>i64</code> worker returns, 63-bit tagged <code>SMI</code> + <code>@llvm.s*.with.overflow.i64</code> on unbounded <code>REP_MANAGED_INT</code>, and immortal static small-int constants (<span class="chip chip-ok">works today</span> in <code>0.99.615a</code>)</td>
+      <td data-label="Capability"><strong>Register <code>i64</code>, <code>urem</code>, escape-proven <code>alloca</code>/<code>SROA</code> &amp; <code>ARRAY_INT</code> intervals</strong></td>
+      <td data-label="What MIR-SSA Proves"><code>HeyIntRanges</code> + <code>HeyMirFacts</code> prove exact <code>[lo..hi]</code> intervals across scalars, <code>Bytes.at</code> (<code>[0..255]</code>), non-negative remainder operands, homogeneous <code>ARRAY_INT</code> reads, and small non-escaping records/<code>Result</code>s (<span class="chip chip-ok">works today</span>)</td>
+      <td data-label="What LLVM Emits">1-cycle <code>add</code>/<code>sub</code>/<code>mul i64</code>, unsigned <code>urem</code>, 63-bit tagged <code>SMI</code> + <code>@llvm.s*.with.overflow.i64</code>, immortal small-int constants, and entry-block <code>alloca</code> erased into registers by LLVM <code>SROA</code> (<span class="chip chip-ok">works today</span> in <code>0.99.616a</code>)</td>
     </tr>
     <tr>
-      <td data-label="Capability"><strong>Affine &amp; 2-Pointer <code>BCE</code>, <code>LICM</code> &amp; 4096-Iter Safepoint Strip-Mining</strong></td>
-      <td data-label="What MIR-SSA Proves">Buffer and array SSA pointers don't change across iterations, affine indices (<code>i</code>, <code>i + k</code>) and two-pointer reverse/swap bounds (<code>i &lt; j &lt; len</code>) stay in range, and inner loops strip-mine safepoints every 4,096 iterations against <code>hey_safepoint_armed</code></td>
-      <td data-label="What LLVM Emits">Loads <code>{ data_ptr, len }</code> once in the loop preheader, eliminates per-element bounds branches, unlocks <code>NEON</code>/<code>AVX2</code> loop auto-vectorization, and preserves <code>F1</code> 10 ms cooperative loop preemption (<span class="chip chip-ok">works today</span> in <code>0.99.615a</code>)</td>
+      <td data-label="Capability"><strong>Loop-Invariant COW Hoisting, Direct <code>i64[]</code> <code>GEP</code> &amp; <code>llvm.assume</code> <code>BCE</code></strong></td>
+      <td data-label="What MIR-SSA Proves">Array uniqueness holds across the loop, overflow-free preheader bounds cover affine and 2-pointer indices (verified differentially via <code>HEY_DEBUG_BOUNDS=1</code>), and safepoints strip-mine every 4,096 iterations against <code>hey_safepoint_armed</code></td>
+      <td data-label="What LLVM Emits">Hoists COW uniqueness + <code>{ data_ptr, len }</code> once in the preheader, emits direct <code>i64[]</code> <code>GEP</code> + <code>llvm.assume</code> with zero inner bounds branches (<code>W6 fannkuch</code> <code>1.66&times; &rarr; 1.14&times; C</code>, <code>W12 nqueens</code> <code>-93%</code> peak RSS; <span class="chip chip-ok">works today</span> in <code>0.99.616a</code>)</td>
     </tr>
     <tr>
-      <td data-label="Capability"><strong>Perceus in-place flat <code>Array</code>, dense <code>Bool</code>, <code>wyhash</code> <code>Map</code> &amp; <code>shape_ic</code></strong></td>
-      <td data-label="What MIR-SSA Proves"><code>HeyMirLiveness</code> + <code>HeyMirOwnership</code> prove the old SSA value is dead after <code>put</code>, <code>push</code>, <code>Map.increment</code>, or <code>Map.update</code> (sole owner gated by <code>hey_rc_count_is_unique</code>)</td>
-      <td data-label="What LLVM Emits">Mutates contiguous <code>int64_t[]</code>, <code>double[]</code>, dense unboxed <code>Bool</code> arrays, <code>HEY_ARRAY_REPR_SHAPED</code> slots, inline record <code>shape_ic</code> caches, and <code>wyhash</code> 16-way <code>SIMD</code> SwissTable maps in place at <code>1x</code> RAM (<span class="chip chip-ok">works today</span>)</td>
+      <td data-label="Capability"><strong>Perceus Object-Spread Reuse, Cached 30-Bit <code>wyhash</code> &amp; Devirtualized <code>Map.update</code></strong></td>
+      <td data-label="What MIR-SSA Proves"><code>HeyMirLiveness</code> + <code>HeyMirOwnership</code> prove sole ownership for <code>put</code>, <code>push</code>, <code>{...rec, k: v}</code> object spreads, <code>Map.increment</code>, and single-probe devirtualized <code>Map.update</code> (plus zero-copy <code>Streams.fold_lines</code>)</td>
+      <td data-label="What LLVM Emits">Reuses dead spread records in place, hashes strings once into a cached 30-bit <code>wyhash</code> slot for 16-way <code>SIMD</code> SwissTable probing, and mutates dense <code>i64[]</code>/<code>f64[]</code>/<code>Bool</code> arrays in place (<code>1brc-single-1m</code> <code>7.23&times; &rarr; 3.57&times; C</code>, <code>1brc-dict-k2000</code> <code>1.00&times; C</code>; <span class="chip chip-ok">works today</span>)</td>
     </tr>
     <tr>
-      <td data-label="Capability"><strong>Pure-Hey <code>stdlib/*.hey</code> + ThinLTO Target Attributes &amp; OS <code>PAL</code></strong></td>
-      <td data-label="What MIR-SSA Proves">Standard library modules compile as ordinary <code>MIR-SSA</code> graphs; OS primitives carry <code>memory(...)</code>, <code>nocapture</code>, <code>!range</code>, and Type-Based Alias Analysis (<code>!tbaa</code>) metadata + cached <code>-flto=thin</code> bitcode with matching target CPU/feature attributes</td>
-      <td data-label="What LLVM Emits">Inlines <code>Bits</code>, <code>Binary</code>, <code>Bytes</code>, <code>Map</code>, <code>Text</code> (including native ASCII <code>lower</code>/<code>upper</code>), <code>Json</code>, <code>Compress</code>, and <code>Web</code> straight into caller loops with zero <code>HeyValue</code> marshalling (<span class="chip chip-ok">works today</span>)</td>
+      <td data-label="Capability"><strong>Goose <code>@region</code> Polymorphism (<code>__reg</code> Clones) &amp; Linux <code>x86_64</code> ThinLTO Parity</strong></td>
+      <td data-label="What MIR-SSA Proves">Interprocedural region escape proves recursive builders/helpers can allocate into a caller's TLS bump arena across multiple exits with loop-reset marks; modular 7-member <code>libhey_rt.a</code> exposes ThinLTO bitcode on both macOS and Linux</td>
+      <td data-label="What LLVM Emits">Region-polymorphic <code>__reg</code> clones with multi-exit Zero-RC elision (<code>W11 bintrees</code> <strong><code>0.79&times; C</code></strong> on macOS — 21% faster than <code>-O3</code> C &amp; 24% faster than Rust!), inline <code>&lt;= 16 B</code> actor <code>HeyMsgBatch</code> mailboxes, and <code>64 KB</code> default fiber stacks (<span class="chip chip-ok">works today</span> in <code>0.99.616a</code>)</td>
     </tr>
   </tbody>
 </table>
@@ -388,7 +395,7 @@ end</code></pre>
 
     <svg role="img" viewBox="0 0 320 518" aria-labelledby="svg1b-title svg1b-desc">
       <title id="svg1b-title">Stages 5 to 8 of the Hey compiler pipeline from specialization to LLVM native code</title>
-      <desc id="svg1b-desc">Vertical continuation: Stage 5 Demand-Driven Worker Specialization sits between HeyMirFacts and HeyMirPhysical (works today, &lt;=4-scalar record unbox decided and coming); Stage 6 HeyMirPhysical commits values to i64, f64, i1, 16-byte HeyStr atop SDS, countable range_i64, or HeyValue* (works today); Stage 7 runs HeyMirLiveness, Perceus HeyMirOwnership, dynamic receiver COW fusion, and scope Arenas (works today); Stage 8 runs HeyMirVerify and emits linkonce_odr LLVM IR (works today).</desc>
+      <desc id="svg1b-desc">Vertical continuation: Stage 5 Demand-Driven Worker Specialization sits between HeyMirFacts and HeyMirPhysical (works today, including &lt;=4-scalar record unbox and Goose __reg clones); Stage 6 HeyMirPhysical commits values to i64, f64, i1, 16-byte HeyStr atop SDS, escape-proven alloca/SROA, or HeyValue* (works today); Stage 7 runs HeyMirLiveness, Perceus HeyMirOwnership, COW hoisting, and Goose @region arenas (works today); Stage 8 runs HeyMirVerify and emits linkonce_odr LLVM IR (works today).</desc>
       <rect x="4" y="4" width="312" height="510" rx="12" fill="var(--surface-alt)" stroke="var(--ok-border)" stroke-width="1.6"/>
       <text x="16" y="28" fill="var(--ink)" font-size="14" font-weight="700">Stages 5–8: Registers to LLVM</text>
       <text x="16" y="48" fill="var(--ink-muted)" font-size="13">Carriers, lifetimes &amp; verification</text>
@@ -396,9 +403,9 @@ end</code></pre>
       <rect x="14" y="60" width="292" height="86" rx="9" fill="var(--surface)" stroke="var(--ok-border)" stroke-width="1.8"/>
       <text x="24" y="82" fill="var(--ink)" font-size="14" font-weight="700">5. Worker Specialize</text>
       <rect x="198" y="66" width="98" height="22" rx="11" fill="var(--ok-bg)" stroke="var(--ok-border)"/>
-      <text x="247" y="81" text-anchor="middle" fill="var(--ok-ink)" font-size="12.5" font-weight="700">works today*</text>
-      <text x="24" y="105" fill="var(--ink)" font-family="ui-monospace, Menlo, monospace" font-size="13">Facts -&gt; Worker Instances</text>
-      <text x="24" y="127" fill="var(--ink-muted)" font-size="13">i64/f64/HeyStr/ptr · *&lt;=4-rec</text>
+      <text x="247" y="81" text-anchor="middle" fill="var(--ok-ink)" font-size="12.5" font-weight="700">works today</text>
+      <text x="24" y="105" fill="var(--ink)" font-family="ui-monospace, Menlo, monospace" font-size="13">Facts -&gt; Workers + __reg</text>
+      <text x="24" y="127" fill="var(--ink-muted)" font-size="13">i64/f64/HeyStr/&lt;=4-rec/ptr</text>
 
       <line x1="160" y1="146" x2="160" y2="174" stroke="var(--border-strong)" stroke-width="1.8"/>
       <polygon points="155,169 165,169 160,174" fill="var(--border-strong)"/>
@@ -435,7 +442,7 @@ end</code></pre>
       <text x="24" y="484" fill="var(--ink-muted)" font-size="13">linkonce_odr · HeyMirC seed</text>
     </svg>
   </div>
-  <figcaption><strong>Figure 1 · The eight-stage Hey compiler pipeline:</strong> Every stage consumes and emits structured Hey records and <code>HeyIr.hey</code> SSA graphs (<span class="chip chip-ok">works today</span>); unboxed <code>&lt;= 4</code>-scalar flat record returns across calls are marked with <code>*</code> (<span class="chip chip-next">decided and coming</span>).</figcaption>
+  <figcaption><strong>Figure 1 · The eight-stage Hey compiler pipeline:</strong> Every stage consumes and emits structured Hey records and <code>HeyIr.hey</code> SSA graphs (<span class="chip chip-ok">works today</span>, including <code>&lt;= 4</code>-scalar flat record returns, Goose <code>__reg</code> clones, and escape-proven <code>alloca</code>/<code>SROA</code>).</figcaption>
 </figure>
 
 <table class="glance-table" aria-label="Responsibilities, representations, and concrete benefits of all eight compiler stages">
@@ -480,22 +487,22 @@ end</code></pre>
     <tr class="rec-row">
       <td data-label="Stage"><strong>5. Worker Specialization</strong></td>
       <td data-label="Compiler Modules"><code>HeyMirPhysical.hey</code> worker planner</td>
-      <td data-label="IR & Core Fact">Layer 2 key: <code>(Carrier + fit64 + Borrow)</code> + <code>&lt;=4-Scalar</code> flat records</td>
+      <td data-label="IR & Core Fact">Layer 2 key: <code>(Carrier + fit64 + Borrow)</code> + <code>&lt;=4-Scalar</code> flat records + <code>__reg</code> clones</td>
       <td data-label="Concrete Runtime & Build Benefit"><code>~6</code> ops/call, <code>0B</code> call heap, hot <code>L1-I</code> via 1 shared ptr worker, <code>0</code> unused boxes</td>
       <td data-label="Status"><span class="chip chip-ok">works today</span></td>
     </tr>
     <tr>
       <td data-label="Stage"><strong>6. Physical MIR</strong></td>
       <td data-label="Compiler Modules"><code>HeyMirPhysical.hey</code></td>
-      <td data-label="IR & Core Fact"><code>i64</code>, 63b <code>SMI</code>, immortal small ints, <code>f64</code>, <code>i1</code>, dense <code>Bool</code>, 16B <code>HeyStr</code>, <code>shape_ic</code></td>
-      <td data-label="Concrete Runtime & Build Benefit"><code>&lt;=12B</code> strings inline in 2 regs; zero-box string ops; <code>urem</code>; inline <code>shape_ic</code></td>
+      <td data-label="IR & Core Fact"><code>i64</code>, 63b <code>SMI</code>, entry <code>alloca</code>/<code>SROA</code>, <code>f64</code>, dense <code>Bool</code>, 16B <code>HeyStr</code>, <code>shape_ic</code></td>
+      <td data-label="Concrete Runtime & Build Benefit"><code>&lt;=12B</code> strings inline in 2 regs; <code>SROA</code> erases non-escaping records; cached 30b <code>wyhash</code></td>
       <td data-label="Status"><span class="chip chip-ok">works today</span></td>
     </tr>
     <tr>
       <td data-label="Stage"><strong>7. Lifetime Trio</strong></td>
       <td data-label="Compiler Modules"><code>HeyMirLiveness.hey</code>, <code>HeyMirOwnership.hey</code></td>
-      <td data-label="IR & Core Fact">Owner-scoped borrows, Perceus <code>reuse</code>, COW fusion, Goose 2-op <code>TLS</code> bump arenas</td>
-      <td data-label="Concrete Runtime & Build Benefit"><code>0</code>-RC reads, <code>O(1)</code> unique updates (<code>1x</code> flat RAM), 2-op zero-RC scratch reset</td>
+      <td data-label="IR & Core Fact">Owner-scoped borrows, Perceus spread <code>reuse</code>, hoisted COW, Goose <code>@region</code> arenas</td>
+      <td data-label="Concrete Runtime & Build Benefit"><code>0</code>-RC reads, hoisted <code>i64[]</code> GEP + <code>assume</code> BCE, multi-exit Zero-RC (<code>W11</code> <code>0.79&times; C</code>)</td>
       <td data-label="Status"><span class="chip chip-ok">works today</span></td>
     </tr>
     <tr>
@@ -724,7 +731,7 @@ define linkonce_odr i64    @"hey_fn_score_line#str_b,str_b,i64"(
       <text x="16" y="27" fill="var(--ink)" font-size="14" font-weight="700">Worker ABI on score_line</text>
       <text x="16" y="49" fill="var(--ink-muted)" font-size="13">Registers + optional entry</text>
       <rect x="198" y="34" width="104" height="22" rx="11" fill="var(--ok-bg)" stroke="var(--ok-border)"/>
-      <text x="250" y="49" text-anchor="middle" fill="var(--ok-ink)" font-size="12.5" font-weight="700">works today*</text>
+      <text x="250" y="49" text-anchor="middle" fill="var(--ok-ink)" font-size="12.5" font-weight="700">works today</text>
 
       <rect x="14" y="64" width="140" height="90" rx="9" fill="var(--surface)" stroke="var(--border-strong)" stroke-dasharray="4 3"/>
       <text x="22" y="86" fill="var(--ink)" font-size="13" font-weight="700">Dynamic Call</text>
@@ -750,7 +757,7 @@ define linkonce_odr i64    @"hey_fn_score_line#str_b,str_b,i64"(
       <rect x="24" y="298" width="272" height="32" rx="6" fill="var(--ok-bg)" stroke="var(--ok-border)"/>
       <text x="32" y="319" fill="var(--ok-ink)" font-family="ui-monospace, Menlo, monospace" font-size="12.5" font-weight="700">x4 = weights.base (i64)</text>
       <text x="24" y="350" fill="var(--ink)" font-size="13">1-reg prefix cmp -&gt; i64 add</text>
-      <text x="24" y="370" fill="var(--ink-muted)" font-size="13">*&lt;=4-rec: decided and coming</text>
+      <text x="24" y="370" fill="var(--ok-ink)" font-size="13">&lt;=4-rec + alloca/SROA: works today</text>
 
       <rect x="14" y="394" width="292" height="78" rx="8" fill="var(--ok-bg)" stroke="var(--ok-border)"/>
       <text x="160" y="418" text-anchor="middle" fill="var(--ok-ink)" font-family="ui-monospace, Menlo, monospace" font-size="13" font-weight="700">Returns x0 = score ([0..1000])</text>
@@ -796,13 +803,13 @@ define linkonce_odr i64    @"hey_fn_score_line#str_b,str_b,i64"(
       <rect x="14" y="250" width="292" height="190" rx="9" fill="var(--surface)" stroke="var(--ok-border)" stroke-width="1.8"/>
       <text x="24" y="272" fill="var(--ink)" font-size="13.5" font-weight="700">2. Worker Instances</text>
       <rect x="198" y="256" width="98" height="22" rx="11" fill="var(--ok-bg)" stroke="var(--ok-border)"/>
-      <text x="247" y="271" text-anchor="middle" fill="var(--ok-ink)" font-size="12.5" font-weight="700">works today*</text>
+      <text x="247" y="271" text-anchor="middle" fill="var(--ok-ink)" font-size="12.5" font-weight="700">works today</text>
       <rect x="24" y="288" width="272" height="58" rx="6" fill="var(--ok-bg)" stroke="var(--ok-border)"/>
       <text x="32" y="309" fill="var(--ok-ink)" font-size="13" font-weight="700">Layer 1: HIR #TypeTuple</text>
       <text x="32" y="331" fill="var(--ok-ink)" font-size="12.5">linkonce_odr · &lt;=8 cap · d &lt;=4</text>
       <rect x="24" y="354" width="272" height="58" rx="6" fill="var(--ok-bg)" stroke="var(--ok-border)"/>
       <text x="32" y="375" fill="var(--ok-ink)" font-size="13" font-weight="700">Layer 2: MIR Carrier + Borrow</text>
-      <text x="32" y="397" fill="var(--ok-ink)" font-size="12.5">fit64 · 0-RC HeyStr · *&lt;=4-rec</text>
+      <text x="32" y="397" fill="var(--ok-ink)" font-size="12.5">fit64 · 0-RC HeyStr · &lt;=4-rec · __reg</text>
       <text x="24" y="430" fill="var(--ink-muted)" font-size="12.5">0 boxed copy if all callers typed</text>
     </svg>
 
@@ -813,13 +820,13 @@ define linkonce_odr i64    @"hey_fn_score_line#str_b,str_b,i64"(
       <text x="16" y="27" fill="var(--ink)" font-size="14" font-weight="700">Worker Key Funnel</text>
       <text x="16" y="49" fill="var(--ink-muted)" font-size="13">Keeps L1-I cache hot</text>
       <rect x="198" y="34" width="104" height="22" rx="11" fill="var(--ok-bg)" stroke="var(--ok-border)"/>
-      <text x="250" y="49" text-anchor="middle" fill="var(--ok-ink)" font-size="12.5" font-weight="700">works today*</text>
+      <text x="250" y="49" text-anchor="middle" fill="var(--ok-ink)" font-size="12.5" font-weight="700">works today</text>
 
       <rect x="14" y="64" width="140" height="94" rx="9" fill="var(--surface)" stroke="var(--border)"/>
       <text x="22" y="85" fill="var(--ink)" font-size="13" font-weight="700">Scalars + Str</text>
       <text x="22" y="106" fill="var(--ink)" font-size="12.5">i64 · f64 · Bool</text>
       <text x="22" y="126" fill="var(--ink)" font-size="12.5">HeyStr (16B)</text>
-      <text x="22" y="146" fill="var(--ink)" font-size="12.5">*&lt;=4-scalar Rec</text>
+      <text x="22" y="146" fill="var(--ink)" font-size="12.5">&lt;=4-scalar Rec</text>
 
       <rect x="166" y="64" width="140" height="94" rx="9" fill="var(--surface)" stroke="var(--border)"/>
       <text x="174" y="85" fill="var(--ink)" font-size="13" font-weight="700">Heap Ptr Shapes</text>
@@ -840,8 +847,8 @@ define linkonce_odr i64    @"hey_fn_score_line#str_b,str_b,i64"(
       <rect x="14" y="246" width="144" height="36" rx="6" fill="var(--next-bg)" stroke="var(--next-border)"/>
       <text x="22" y="269" fill="var(--next-ink)" font-family="ui-monospace, Menlo, monospace" font-size="12.5" font-weight="700">HeyStr (2 regs)</text>
 
-      <rect x="14" y="290" width="144" height="36" rx="6" fill="var(--warn-bg)" stroke="var(--warn-border)"/>
-      <text x="22" y="313" fill="var(--warn-ink)" font-family="ui-monospace, Menlo, monospace" font-size="12.5" font-weight="700">*flat &lt;=4 regs</text>
+      <rect x="14" y="290" width="144" height="36" rx="6" fill="var(--ok-bg)" stroke="var(--ok-border)"/>
+      <text x="22" y="313" fill="var(--ok-ink)" font-family="ui-monospace, Menlo, monospace" font-size="12.5" font-weight="700">flat &lt;=4 regs</text>
 
       <rect x="14" y="334" width="144" height="36" rx="6" fill="var(--surface)" stroke="var(--border-strong)"/>
       <text x="22" y="357" fill="var(--ink-muted)" font-size="12.5">unused -&gt; drop</text>
@@ -856,7 +863,7 @@ define linkonce_odr i64    @"hey_fn_score_line#str_b,str_b,i64"(
 
       <rect x="14" y="382" width="292" height="56" rx="8" fill="var(--surface)" stroke="var(--border-strong)"/>
       <text x="160" y="405" text-anchor="middle" fill="var(--ink)" font-size="13" font-weight="700">Cap &lt;= 8 · depth &lt;= 4 · linkonce_odr</text>
-      <text x="160" y="426" text-anchor="middle" fill="var(--ink-muted)" font-size="12.5">*flat &lt;=4-scalar return: decided and coming</text>
+      <text x="160" y="426" text-anchor="middle" fill="var(--ok-ink)" font-size="12.5">flat &lt;=4-rec &amp; alloca/SROA: works today</text>
     </svg>
   </div>
   <figcaption><strong>Figure 4 · Zero-throwaway seam and worker funnel:</strong> Every base carrier and lifetime pass feeds directly into worker instances; collapsing heap pointers N-to-1 prevents template bloat.</figcaption>
@@ -947,12 +954,12 @@ define linkonce_odr i64    @"hey_fn_score_line#str_b,str_b,i64"(
       <text x="24" y="311" fill="var(--ink-muted)" font-size="12.5">_take_receiver keeps accumulators O(1)</text>
 
       <rect x="14" y="338" width="292" height="122" rx="9" fill="var(--surface)" stroke="var(--border)"/>
-      <text x="24" y="360" fill="var(--ink)" font-size="13.5" font-weight="700">3. Scope Arenas (block_scopes)</text>
+      <text x="24" y="360" fill="var(--ink)" font-size="13.5" font-weight="700">3. Goose @region &amp; alloca/SROA</text>
       <rect x="24" y="372" width="130" height="38" rx="6" fill="var(--bad-bg)" stroke="var(--bad-border)"/>
       <text x="89" y="396" text-anchor="middle" fill="var(--bad-ink)" font-size="12.5">K malloc+free</text>
       <rect x="166" y="372" width="130" height="38" rx="6" fill="var(--ok-bg)" stroke="var(--ok-border)"/>
-      <text x="231" y="396" text-anchor="middle" fill="var(--ok-ink)" font-size="12.5" font-weight="700">Scoped region</text>
-      <text x="24" y="434" fill="var(--ink)" font-size="12.5">2-op TLS bump arena: decided and coming</text>
+      <text x="231" y="396" text-anchor="middle" fill="var(--ok-ink)" font-size="12.5" font-weight="700">__reg + 2-op</text>
+      <text x="24" y="434" fill="var(--ok-ink)" font-size="12.5">works today · W11 bintrees 0.79x C!</text>
     </svg>
   </div>
   <figcaption><strong>Figure 5 · Physical carriers and the Lifetime Trio:</strong> 16-byte <code>HeyStr</code> atop <code>SDS</code> eliminates short-string heap allocations; owner-scoped borrows, Perceus reuse, dynamic receiver COW fusion, and scope arenas eliminate redundant reference counts and per-iteration leaks.</figcaption>
@@ -960,14 +967,14 @@ define linkonce_odr i64    @"hey_fn_score_line#str_b,str_b,i64"(
 
 <ol class="fact-path">
   <li><strong>Zero-<code>RC</code> owner-scoped borrows (<code>view &lt;= owner</code>):</strong> Every borrowed view or read-only parameter names its transitive backing owner as an explicit SSA dependency, propagated across branch joins by <code>HeyMirLiveness.hey</code>. While that owner stays live across the read — as with <code>line</code>, <code>prefix</code>, and <code>weights</code> in <code>score_line</code> — you don't pay a single <code>retain</code>, <code>drop</code>, or byte copy. If a view escapes into a return value, collection, or actor message, Stage 7 inserts an explicit <code>to_owned</code> promotion before the owner's lifetime ends.</li>
-  <li><strong>Perceus last-use <code>move</code>, <code>O(1)</code> <code>box_retain</code>, in-place <code>reuse</code> &amp; dynamic receiver COW fusion:</strong> Following <a href="https://www.microsoft.com/en-us/research/wp-content/uploads/2021/06/perceus-pldi21.pdf">Reinking et al. (PLDI 2021)</a>, an owned value's final consuming use transfers its credit directly (a <code>move</code>), while shared boxed arguments at call boundaries emit an <code>O(1)</code> <code>@hey_llvm_box_retain</code> atomic bump with <strong>zero</strong> <code>@hey_llvm_value_clone_ptr</code> deep clones. Dead unique records paired with same-size constructors reuse the cell in place (<code>~2</code> field stores instead of <code>~45</code> allocator ops, keeping peak RAM flat at <code>1x</code>). For dynamic map and array accumulators (<code>set m = put(m, k, v)</code> or <code>set a = push(a, v)</code>), <code>own_fuse_cow_take_receivers</code> fuses last-use ownership into <code>_take_receiver</code> helpers so updates run in <code>O(1)</code> instead of cloning on every step (<a href="#n5">Note 5</a>).</li>
-  <li><strong>Lexical scope arenas &amp; Goose 2-op TLS loop bump arenas:</strong> Since <code>0.99.614a</code> (<span class="chip chip-ok">works today</span>, Blueprint B8), Goose inline Thread-Local Storage (<code>TLS</code>) bump slabs replace heap region headers on non-escaping scopes with a 2-instruction per-iteration cursor mark/reset (<code>1 load</code> on entry, <code>1 store</code> on exit) and elide 100% of <code>RC</code> ops on objects proven <code>OWN_REGION_LOCAL</code> (alongside dynamic <code>hey_region_push</code>/<code>pop</code> fallback scopes on <code>block_scopes</code>).</li>
+  <li><strong>Perceus last-use <code>move</code>, <code>O(1)</code> <code>box_retain</code>, object-spread <code>reuse</code> &amp; loop-invariant COW hoisting:</strong> Following <a href="https://www.microsoft.com/en-us/research/wp-content/uploads/2021/06/perceus-pldi21.pdf">Reinking et al. (PLDI 2021)</a>, an owned value's final consuming use transfers its credit directly (a <code>move</code>), while shared boxed arguments at call boundaries emit an <code>O(1)</code> <code>@hey_llvm_box_retain</code> atomic bump with <strong>zero</strong> <code>@hey_llvm_value_clone_ptr</code> deep clones. Dead unique records — including functional object spreads <code>{...rec, field: v}</code> in <code>0.99.616a</code> — reuse their cell in place (<code>~2</code> field stores instead of <code>~45</code> allocator ops, keeping peak RAM flat at <code>1x</code>). For array and map accumulators, <code>own_fuse_cow_take_receivers</code> fuses last-use ownership into <code>_take_receiver</code> helpers, and <code>0.99.616a</code> hoists loop-invariant COW uniqueness checks out of hot loops alongside direct <code>i64[]</code> <code>GEP</code> + <code>llvm.assume</code> <code>BCE</code> (cutting <code>W6 fannkuch</code> from <code>1.66&times;</code> to <code>1.14&times; C</code> and <code>W12 nqueens</code> peak RSS by <code>-93%</code>; <a href="#n5">Note 5</a>).</li>
+  <li><strong>Goose <code>@region</code> polymorphism (<code>__reg</code> clones), multi-exit Zero-RC, loop-reset marks &amp; entry-block <code>alloca</code>/<code>SROA</code>:</strong> Building on <code>0.99.614a</code>'s 2-instruction inline TLS bump arenas, <code>0.99.616a</code> (<span class="chip chip-ok">works today</span>) compiles region-polymorphic <code>__reg</code> worker clones with multi-exit Zero-RC elision and loop-reset marks (driving macOS <code>W11 bintrees</code> down to <strong><code>0.79&times; C</code></strong> — 21% faster than <code>-O3</code> C and 24% faster than Rust!), while escape-proven entry-block <code>alloca</code> lets LLVM <code>SROA</code> erase small non-escaping records and <code>Result</code>s completely into CPU registers.</li>
 </ol>
 </section>
 
 <section id="verify-llvm" aria-labelledby="h-verify-llvm">
 <h2 id="h-verify-llvm" data-doc-purpose="See how HeyMirVerify audits invariants before HeyMirLlvm emits native code.">8 · What does HeyMirVerify check before LLVM runs?</h2>
-<p>Before a single line of <code>LLVM</code> IR (or bootstrap C) is written, <code>HeyMirVerify.hey</code> (<span class="chip chip-ok">works today</span>, 5,863 lines of pure Hey) audits the finished physical plan as a mandatory gate that can't be switched off:</p>
+<p>Before a single line of <code>LLVM</code> IR (or bootstrap C) is written, <code>HeyMirVerify.hey</code> (<span class="chip chip-ok">works today</span>, 6,026 lines of pure Hey) audits the finished physical plan as a mandatory gate that can't be switched off:</p>
 <ul>
 <li><strong>SSA &amp; carrier agreement:</strong> Every operand is dominated by its definition, every branch edge supplies arguments matching the target block's physical carriers, and every caller/callee pair agrees on registers and boundary conversions.</li>
 <li><strong>Borrow, Perceus credit &amp; arena balance:</strong> Eight independent invariant checks prove no borrowed view outlives its transitive owner or escapes a closing region, every owned value is consumed or dropped once along every normal and failure path, and every region push has a balanced pop after loans end. Eight negative-control mutation tests deliberately corrupt plans to verify <code>HeyMirVerify.hey</code> refuses every bug class.</li>
@@ -1012,7 +1019,7 @@ define linkonce_odr i64    @"hey_fn_score_line#str_b,str_b,i64"(
 <dt>Perceus, borrow &amp; Goose TLS arena</dt><dd>Compiler-placed memory management: zero-<code>RC</code> owner-scoped reads (<code>borrow</code>), last-use ownership transfer (<code>move</code>) plus unique-cell in-place <code>reuse</code> and <code>_take_receiver</code> accumulator fusion, and 2-instruction inline TLS zero-<code>RC</code> bump arenas plus lexical <code>block_scopes</code> regions.</dd>
 <dt><code>bottom</code> vs <code>dynamic</code> (<code>Value</code>)</dt><dd><code>bottom</code> means dataflow hasn't visited an edge yet; <code>dynamic</code> means the runtime value is unconstrained and travels in a 32-byte <code>HeyValue</code> cell.</dd>
 <dt><code>REP_MANAGED_INT</code> &amp; 63-bit <code>SMI</code></dt><dd>Hey's exact arbitrary-precision integer carrier when static 64-bit bounds aren't proven: since <code>0.99.614a</code>, values up to <code>&plusmn;4.61 &times; 10<sup>18</sup></code> stay in 1 CPU register via 63-bit Least Significant Bit-tagged <code>SMI</code> immediates + <code>@llvm.s{add,sub,mul}.with.overflow.i64</code>, promoting to heap <code>BigInt</code> only past 63 bits (paired in <code>0.99.615a</code> with immortal static small-integer constants).</dd>
-<dt>16-unit C11 OS <code>PAL</code></dt><dd>The 16-unit modular C11 runtime and Operating System Platform Abstraction Layer (<code>runtime/hey_runtime_bundle.c</code>: syscalls, <code>mmap</code>/<code>pread</code>, sockets/reactors, OpenSSL 3, M:N actor scheduler, 27-class allocator with worker-park slab release, <code>HeyStr</code> <code>SDS</code>, Foreign Function Interface <code>FFI</code>) compiled as cached Link-Time Optimization (<code>-flto=thin</code>) bitcode so LLVM optimizes across the OS boundary.</dd>
+<dt>Modular 7-member ThinLTO <code>libhey_rt.a</code></dt><dd>The C11 runtime and Operating System Platform Abstraction Layer split into 7 decoupled ThinLTO members (<code>core</code>, <code>containers</code>, <code>bigint</code>, <code>io_fs_proc</code>, <code>actors_jobs</code>, <code>net_web</code>, <code>tls_crypto</code>) with lazy static <code>__bss</code> heap init, <code>__attribute__((constructor))</code> registration, native Apple <code>Network.framework</code> + <code>CommonCrypto</code> on macOS/iOS/tvOS, inline <code>&lt;= 16 B</code> actor <code>HeyMsgBatch</code> mailboxes, <code>64 KB</code> default fiber stacks, and full Linux <code>x86_64</code> ThinLTO parity.</dd>
 <dt>Negative control</dt><dd>A verification test that deliberately injects a broken invariant (such as an escaping borrow or mismatched carrier) and checks that <code>HeyMirVerify.hey</code> refuses the plan.</dd>
 </dl>
 </details>
@@ -1020,8 +1027,8 @@ define linkonce_odr i64    @"hey_fn_score_line#str_b,str_b,i64"(
 <div id="correction-evidence">
 <h3 id="h-correction-evidence">Measured snapshots &amp; primary literature</h3>
 <ul>
-<li><strong>Native compiler &amp; parser receipts:</strong> Zero-cruft eight-stage <code>0.99.615a</code> Pure-IR pipeline (<code>tools/hey_selfc_pipeline.hey</code>, commit <code>14bef6ef1</code>, <code>TOTAL count=0 budget=0</code>, <a href="#n5">Note 5</a>) verified across 18/18 hermetic release verification gates (including TSan/ASan, tvOS, and Android), <code>gate_zero_cruft_architecture</code>, all 8 negative-control mutations in <code>HeyMirVerify.hey</code>, all 13 module/import resolution cases, and byte-identical <code>stage2 == stage3</code> self-hosting; direct HIR/MIR/physical-planning check suite (<a href="#n6">Note 6</a>: 19/19 HIR, 19/19 MIR with scope checks, 19/19 source facts, 18/18 synthetic facts, 24/24 physical-planning cases; <a href="hey-compiler-output-walkthrough-2.html#native-hir-capture">walkthrough receipts</a>); parser verification (10/10 precedence and header assertions, 97/97 valid doc snippets parsed and 5/5 invalid syntax examples rejected).</li>
-<li><strong>Runtime &amp; memory measurements:</strong> <code>runtime/hey_str.h</code> (16-byte <code>HeyStr</code> atop 32-byte <code>SDS</code> header), <code>runtime/hey_runtime_bundle.c</code> (16-unit C11 runtime &amp; PAL, 32-byte dynamic <code>HeyValue</code>, 27-class <code>HeySmallHeap</code> allocator with worker-park page release, <code>hey_region_push</code>/<code>pop</code>, cached ThinLTO bitcode), Perceus <code>O(1)</code> <code>@hey_llvm_box_retain</code> (<code>0</code> <code>value_clone</code> deep copies) + dynamic <code>_take_receiver</code> accumulator fusion (<a href="#n5">Note 5</a>), and the 19x Perceus in-place reuse benchmark prototype (<code>0.219 s</code> vs <code>4.239 s</code> across 40,000 functional updates).</li>
+<li><strong>Native compiler &amp; parser receipts:</strong> Zero-cruft eight-stage <code>0.99.616a</code> Pure-IR pipeline (<code>tools/hey_selfc_pipeline.hey</code>, commit <code>fe191d7d4</code>, <code>TOTAL count=0 budget=0</code>, <a href="#n5">Note 5</a>) verified across release verification gates, <code>HEY_DEBUG_BOUNDS=1</code> differential BCE verification, <code>gate_zero_cruft_architecture</code>, all 8 negative-control mutations in <code>HeyMirVerify.hey</code>, all 13 module/import resolution cases, and byte-identical <code>stage2 == stage3</code> self-hosting; direct HIR/MIR/physical-planning check suite (<a href="#n6">Note 6</a>: 19/19 HIR, 19/19 MIR with scope checks, 19/19 source facts, 18/18 synthetic facts, 24/24 physical-planning cases; <a href="hey-compiler-output-walkthrough-2.html#native-hir-capture">walkthrough receipts</a>); parser verification (10/10 precedence and header assertions, 97/97 valid doc snippets parsed and 5/5 invalid syntax examples rejected).</li>
+<li><strong>Runtime &amp; memory measurements:</strong> <code>runtime/hey_str.h</code> (16-byte <code>HeyStr</code> atop 32-byte <code>SDS</code> header with cached 30-bit <code>wyhash</code>), modular 7-member ThinLTO <code>libhey_rt.a</code> (<code>examples/hello.hey --release</code>: <code>72 KB</code> macOS <code>arm64</code> / <code>912 B</code> <code>__bss</code>, <code>61.9 KB</code> Linux <code>x86_64</code> ELF, 32-byte dynamic <code>HeyValue</code>, 27-class <code>HeySmallHeap</code> allocator with worker-park page release, inline <code>&lt;= 16 B</code> actor <code>HeyMsgBatch</code> mailboxes, <code>64 KB</code> default fiber stacks), Perceus <code>O(1)</code> <code>@hey_llvm_box_retain</code> + object-spread reuse + loop-invariant COW hoisting (<a href="#n5">Note 5</a>), and the 19x Perceus in-place reuse benchmark prototype (<code>0.219 s</code> vs <code>4.239 s</code> across 40,000 functional updates).</li>
 <li><strong>Reference literature:</strong> Braun et al., <a href="https://pp.ipd.kit.edu/uploads/publikationen/braun13cc.pdf"><em>Simple and Efficient Construction of Static Single Assignment Form</em></a> (CC 2013); Reinking et al., <a href="https://www.microsoft.com/en-us/research/wp-content/uploads/2021/06/perceus-pldi21.pdf"><em>Perceus: Garbage Free Reference Counting with Reuse</em></a> (PLDI 2021); Neumann &amp; Freitag, <em>Umbra: A Disk-Based System with In-Memory Performance</em> (CIDR 2020, 16-byte German Strings); Bezanson et al., <em>Julia: A Fresh Approach to Numerical Computing</em> (SIAM Review 2017, call-tuple specialization and method caps); <a href="https://github.com/golang/proposal/blob/master/design/generics-implementation-gcshape.md">Go GC-shape stenciling</a>; <a href="https://rustc-dev-guide.rust-lang.org/backend/monomorph.html">Rust <code>linkonce_odr</code> monomorphization &amp; intrinsic checks</a>; Tofte &amp; Talpin, <em>Region-Based Memory Management</em> (1997).</li>
 </ul>
 </div>
@@ -1034,7 +1041,7 @@ define linkonce_odr i64    @"hey_fn_score_line#str_b,str_b,i64"(
 <li id="n2">Split-edge <code>block_scopes</code> preservation in <code>HeyIr.hey</code> and retirement of legacy runtime constructor tables: <code>6a6576</code>.</li>
 <li id="n3">Internal-only <code>extern</code> declarations reserved for Hey's built-in library and refused in user/package/REPL source at admission, paired with resolved runtime provider identities: <code>4dd3d5</code>, <code>d877d3</code>.</li>
 <li id="n4">Post-parse structural lowering of <code>if</code>/<code>elsif</code>, <code>case</code>/<code>when</code>, and digit-separated <code>Int</code> literals: <code>dfb7f9</code>, <code>2c3614</code>, <code>f5f96d</code>.</li>
-<li id="n5">Unified eight-stage native pipeline (<code>tools/hey_selfc_pipeline.hey</code>), two-layer specialization, Perceus + dynamic <code>_take_receiver</code> COW fusion + <code>hey_region_push</code>/<code>pop</code> arenas, 8-invariant <code>HeyMirVerify.hey</code>, <code>HeyMirLlvm.hey</code>, and verified <code>stage2 == stage3</code> self-hosting in release 607a: <code>835943</code>; zero-bridge <code>HeyMirC.hey</code> C bootstrap seed and multi-target profiles in release 608a: <code>2f12d0</code>, <code>4d905b</code>, <code>c91089</code>; pure-Hey stdlib codecs/facades, ThinLTO OS <code>PAL</code>, and C-interpreter retirement in release 610a; zero-cruft Pure-IR cutover in <code>0.99.613a</code>: <code>f92d7cc59</code>; Goose 2-op zero-RC TLS bump arenas, 63-bit tagged <code>SMI</code>, <code>&lt;= 4</code>-scalar flat record unboxing, 16-way SIMD SwissTable, work-stealing <code>Streams</code>, and per-worker <code>kqueue</code>/<code>epoll</code> fiber netpoll + zero-copy sole-owner <code>send</code> in <code>0.99.614a</code>: <code>a492d0d1b</code>; Beat Rust compiler passes (affine/2-ptr BCE, 4096-iter safepoint strip-mining, ThinLTO target attrs, <code>urem</code>, dense bool arrays, immortal small int constants, record <code>shape_ic</code>, <code>wyhash</code> maps, zero-box string ops, native ASCII <code>Text.lower</code>/<code>upper</code>) and <code>F1–F5</code> runtime upgrades in <code>0.99.615a</code>: <code>14bef6ef1</code>.</li>
+<li id="n5">Unified eight-stage native pipeline (<code>tools/hey_selfc_pipeline.hey</code>), two-layer specialization, Perceus + dynamic <code>_take_receiver</code> COW fusion + <code>hey_region_push</code>/<code>pop</code> arenas, 8-invariant <code>HeyMirVerify.hey</code>, <code>HeyMirLlvm.hey</code>, and verified <code>stage2 == stage3</code> self-hosting in release 607a: <code>835943</code>; zero-bridge <code>HeyMirC.hey</code> C bootstrap seed and multi-target profiles in release 608a: <code>2f12d0</code>, <code>4d905b</code>, <code>c91089</code>; pure-Hey stdlib codecs/facades, ThinLTO OS <code>PAL</code>, and C-interpreter retirement in release 610a; zero-cruft Pure-IR cutover in <code>0.99.613a</code>: <code>f92d7cc59</code>; Goose 2-op zero-RC TLS bump arenas, 63-bit tagged <code>SMI</code>, <code>&lt;= 4</code>-scalar flat record unboxing, 16-way SIMD SwissTable, work-stealing <code>Streams</code>, and per-worker <code>kqueue</code>/<code>epoll</code> fiber netpoll + zero-copy sole-owner <code>send</code> in <code>0.99.614a</code>: <code>a492d0d1b</code>; Beat Rust compiler passes (affine/2-ptr BCE, 4096-iter safepoint strip-mining, ThinLTO target attrs, <code>urem</code>, dense bool arrays, immortal small int constants, record <code>shape_ic</code>, <code>wyhash</code> maps, zero-box string ops, native ASCII <code>Text.lower</code>/<code>upper</code>) and <code>F1–F5</code> runtime upgrades in <code>0.99.615a</code>: <code>14bef6ef1</code>; Goose <code>@region</code> polymorphism (<code>__reg</code> clones, <code>W11 bintrees</code> <code>0.79&times; C</code>), multi-exit Zero-RC, loop-reset marks, escape-proven entry-block <code>alloca</code> + LLVM <code>SROA</code>, loop-invariant COW uniqueness hoisting + direct <code>i64[]</code> <code>GEP</code> + <code>llvm.assume</code> <code>BCE</code> (<code>W6 fannkuch</code> <code>1.66&times; &rarr; 1.14&times; C</code>, <code>W12 nqueens</code> <code>-93%</code> peak RSS), cached 30-bit <code>wyhash</code> strings, devirtualized single-probe <code>Map.update</code>, zero-copy <code>Streams.fold_lines</code>, Perceus object-spread reuse (<code>1brc-single-1m</code> <code>7.23&times; &rarr; 3.57&times; C</code>, <code>1brc-dict-k2000</code> <code>1.00&times; C</code>), Linux <code>x86_64</code> ThinLTO parity, inline <code>&lt;= 16 B</code> actor <code>HeyMsgBatch</code> mailboxes, <code>64 KB</code> default fiber stacks, modular 7-member <code>libhey_rt.a</code>, <code>.heymod</code> prelude cache, and instant ORC <code>LLJIT</code> REPL in <code>0.99.616a</code>: <code>fe191d7d4</code>.</li>
 <li id="n6">Captured HIR/MIR/physical-planning check suite snapshot: <code>1ec3b3</code>.</li>
 </ol>
 </section>
