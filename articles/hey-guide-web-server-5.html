@@ -9,9 +9,9 @@
 <meta name="hey-docs-rank" content="04">
 <meta name="article-bucket" content="guides">
 <meta name="article-index-rank" content="05">
-<meta name="article-index-desc" content="One route with stdlib:Web, tests without sockets, then a hey_web app with controllers, views, SQLite and Jobs, and what a failing request costs.">
+<meta name="article-index-desc" content="One route with stdlib:Web on the thread-per-core kqueue/epoll/io_uring default (285.5k req/s Linux, 52.7k req/s macOS), RFC 9112 chunked requests, socket-free tests, hey_web with views/SQLite/Jobs, and failure isolation.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="description" content="A hands-on guide to web servers in Hey: a route in stdlib:Web, testing without sockets, a hey_web app with controllers, EHY views, SQLite and Jobs, what happens when a handler fails, the binary hey build produces, and the two transport lanes measured.">
+<meta name="description" content="A hands-on guide to web servers in Hey: a route in stdlib:Web over the thread-per-core kqueue/epoll/io_uring default with single-pass C HTTP/1.1 parsing and RFC 9112 chunked request bodies, testing without sockets, a hey_web app with controllers, EHY views, SQLite and Jobs, handler failure isolation, single-binary builds, and HeyWebPoller binary streaming.">
 <meta name="article-index-title" content="Guide 5: A web server in Hey">
 <title>A web server in Hey</title>
 <style>
@@ -122,7 +122,7 @@ sup>a[href^="#n"]{text-decoration:none;font-size:.75em;padding:0 .1em}
 <li><strong>The same route table runs with or without a socket.</strong> <code>Web.dispatch</code> answers a plain request value in a millisecond unit test; <code>Web.serve</code> answers real HTTP traffic.</li>
 <li><strong><code>hey_web</code> adds the Rails-shaped pieces</strong>: JSON serve config, controllers as modules of functions, ahead-of-time compiled EHY (Embedded Hey) templates with layouts, <code>Jobs</code> helpers, safe access logging, and a client CLI (Command-Line Interface).</li>
 <li><strong>A crashing handler only costs that one request.</strong> That caller gets a <code>500</code>; the server frees the failed request's values and answers the very next call normally.</li>
-<li><strong>Two socket lanes share the exact same handlers.</strong> <code>Web.serve</code> gives each open connection a worker thread; <code>HeyWebPoller</code> multiplexes thousands of mostly idle connections on one readiness loop.</li>
+<li><strong>Thread-per-core <code>kqueue</code>/<code>epoll</code>/<code>io_uring</code> ships as the <code>Web.serve</code> default.</strong> Backed by a single-pass C HTTP/1.1 parser and full RFC 9112 <code>Transfer-Encoding: chunked</code> request body decoding, <code>Web.serve</code> hits <strong>285,468 req/s</strong> on Linux <code>io_uring</code> and <strong>52,740 req/s</strong> on macOS <code>arm64</code> (#1 of 6 languages on both hosts); <code>HeyWebPoller</code> remains available for direct <code>hey_poller</code> hooks and <code>Bytes</code>-native media range streaming.</li>
 </ul>
 </section>
 
@@ -137,7 +137,7 @@ sup>a[href^="#n"]{text-decoration:none;font-size:.75em;padding:0 .1em}
 <li><a href="#jobs">Hand slow work to <code>Jobs</code> and answer 202 right away</a></li>
 <li><a href="#fail">What happens when a handler crashes?</a></li>
 <li><a href="#binary">Compile the server into one native binary</a></li>
-<li><a href="#lanes">Thread per socket or readiness loop: which lane fits?</a></li>
+<li><a href="#lanes"><code>Web.serve</code> thread-per-core vs <code>HeyWebPoller</code>: when to pick each?</a></li>
 <li><a href="#limits">Where are the sharp edges today?</a></li>
 <li><a href="#status">Everything on this page, with its status</a></li>
 </ol>
@@ -145,7 +145,7 @@ sup>a[href^="#n"]{text-decoration:none;font-size:.75em;padding:0 .1em}
 
 <p><strong>Status badges</strong> used across every guide:
 <span class="tag t-good">Works today</span> <span class="tag t-warn">Partly works</span> <span class="tag t-acc">Decided, coming</span> <span class="tag t-vio">Proposed</span>.
-<strong>Every runnable block on this page is executed by Hey's documentation test suite on 0.99.614a</strong> against a live server, and its output must match byte for byte. When you try a server command yourself, run it in one terminal and send <code>curl</code> requests from a second terminal.</p>
+<strong>Every runnable block on this page is executed by Hey's documentation test suite on 0.99.615a</strong> against a live server, and its output must match byte for byte. When you try a server command yourself, run it in one terminal and send <code>curl</code> requests from a second terminal.</p>
 
 <h2 id="hello" data-doc-purpose="Define a route that returns a response.">1. Answer HTTP in 17 lines <span class="tag t-good">Works today</span></h2>
 <p>A <strong>route</strong> pairs an HTTP method and path pattern with the <strong>handler</strong> function that answers it. Your handler takes one argument — <code>request</code> — and returns a response record. There's no controller base class to inherit from and no decorator syntax to memorize.</p>
@@ -219,11 +219,11 @@ $ hey test hello_dispatch.hey
 PASS: routes answer without a socket</code></pre>
 
 <h2 id="path" data-doc-purpose="Follow one request through dispatch and response handling.">3. What happens to one request inside <code>Web.serve</code>?</h2>
-<p>Each Transmission Control Protocol (TCP) connection enters through a thin C11 Operating System Platform Abstraction Layer (OS PAL) that frames raw socket bytes, then runs pure-Hey parsing, routing, and handlers compiled by the Low Level Virtual Machine (LLVM) compiler backend:</p>
+<p>In <code>0.99.615a</code>, <code>Web.serve</code> runs a <strong>thread-per-core event loop</strong> by default — native <code>io_uring</code> or <code>epoll</code> on Linux, and <code>kqueue</code> on macOS/BSD — paired with a single-pass C HTTP/1.1 parser in the thin C11 Operating System Platform Abstraction Layer (OS PAL) and pure-Hey routing and handlers compiled by the Low Level Virtual Machine (LLVM) compiler backend:</p>
 <figure class="fig">
 <svg role="img" viewBox="0 0 320 472" aria-labelledby="d1t d1d">
-<title id="d1t">Figure 1: One HTTP request moving through Web.serve</title>
-<desc id="d1d">Top to bottom flow for GET /hello/Ada. A client connects to the 128-backlog accept listener, which hands the socket to a worker thread kept while keep-alive stays open. Inside the worker thread: 1. The C11 Operating System Platform Abstraction Layer (PAL) frames socket bytes and checks Content-Length up to 1 MiB. 2. Pure-Hey stdlib:Web parses headers and matches /hello/:name to params {name: 'Ada'}. 3. Your native Hey handler runs (works today; per-request scratch arena is decided and coming). 4. The C11 PAL writes HTTP/1.1 200 OK and loops back for the next keep-alive request.</desc>
+<title id="d1t">Figure 1: One HTTP request moving through thread-per-core Web.serve</title>
+<desc id="d1d">Top to bottom flow for GET /hello/Ada in 0.99.615a. A client connects to a thread-per-core event loop worker (kqueue on macOS/BSD, epoll or native io_uring on Linux). Inside the core worker loop: 1. Single-pass C HTTP/1.1 parser in the C11 OS PAL checks Content-Length up to max_body_bytes and decodes RFC 9112 Transfer-Encoding: chunked request bodies. 2. Pure-Hey stdlib:Web matches /hello/:name to params {name: 'Ada'}. 3. Your native LLVM handler runs inside a per-request failure boundary. 4. The C11 OS PAL writes HTTP/1.1 200 OK and keeps the keep-alive socket registered in the core's event loop.</desc>
 <defs>
 <marker id="w5a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--mid)"/></marker>
 </defs>
@@ -232,38 +232,45 @@ PASS: routes answer without a socket</code></pre>
 <text x="160" y="47" text-anchor="middle" class="mono xs">GET /hello/Ada HTTP/1.1</text>
 <line class="ln" x1="160" y1="56" x2="160" y2="76" marker-end="url(#w5a)"/>
 
-<rect class="box" x="16" y="78" width="288" height="46" rx="8"/>
-<text x="160" y="98" text-anchor="middle" class="b">Accept listener (128 backlog)</text>
-<text x="160" y="115" text-anchor="middle" class="xs">hands socket to a worker thread</text>
+<rect class="acc" x="16" y="78" width="288" height="46" rx="8"/>
+<text x="160" y="98" text-anchor="middle" class="b">Thread-per-core listener (0.99.615a)</text>
+<text x="160" y="115" text-anchor="middle" class="xs">kqueue (macOS) · epoll / io_uring (Linux)</text>
 <line class="ln" x1="160" y1="124" x2="160" y2="144" marker-end="url(#w5a)"/>
 
 <rect class="dash" x="8" y="146" width="304" height="316" rx="12"/>
-<text x="20" y="166" class="xs b">Worker thread · held for TCP keep-alive</text>
+<text x="20" y="166" class="xs b">Core worker loop · keep-alive event loop</text>
 
-<rect class="box" x="22" y="176" width="276" height="52" rx="8"/>
-<text x="160" y="196" text-anchor="middle" class="b">1. Frame socket (C11 OS PAL)</text>
-<text x="160" y="215" text-anchor="middle" class="xs">checks 1 Content-Length &lt;= 1 MiB</text>
-<line class="ln" x1="160" y1="228" x2="160" y2="244" marker-end="url(#w5a)"/>
+<rect class="good" x="22" y="176" width="276" height="54" rx="8"/>
+<text x="160" y="196" text-anchor="middle" class="b">1. Single-pass C HTTP/1.1 parser</text>
+<text x="160" y="216" text-anchor="middle" class="xs">Content-Length + RFC 9112 chunked</text>
+<line class="ln" x1="160" y1="230" x2="160" y2="246" marker-end="url(#w5a)"/>
 
-<rect class="good" x="22" y="246" width="276" height="54" rx="8"/>
-<text x="160" y="266" text-anchor="middle" class="b">2. Parse &amp; route (pure Hey)</text>
-<text x="160" y="286" text-anchor="middle" class="mono xs">params: {name: 'Ada'} · works today</text>
+<rect class="good" x="22" y="248" width="276" height="52" rx="8"/>
+<text x="160" y="268" text-anchor="middle" class="b">2. Route match (pure Hey)</text>
+<text x="160" y="287" text-anchor="middle" class="mono xs">params: {name: 'Ada'} · works today</text>
 <line class="ln" x1="160" y1="300" x2="160" y2="316" marker-end="url(#w5a)"/>
 
-<rect class="acc" x="22" y="318" width="276" height="62" rx="8"/>
+<rect class="acc" x="22" y="318" width="276" height="60" rx="8"/>
 <text x="160" y="338" text-anchor="middle" class="b">3. Your handler (native LLVM)</text>
 <text x="160" y="356" text-anchor="middle" class="mono xs">hello(request) · works today</text>
-<text x="160" y="372" text-anchor="middle" class="xs">request bump arena: decided and coming</text>
-<line class="ln" x1="160" y1="380" x2="160" y2="396" marker-end="url(#w5a)"/>
+<text x="160" y="372" text-anchor="middle" class="xs">per-request failure boundary</text>
+<line class="ln" x1="160" y1="378" x2="160" y2="396" marker-end="url(#w5a)"/>
 
 <rect class="box" x="22" y="398" width="276" height="50" rx="8"/>
 <text x="160" y="418" text-anchor="middle" class="b">4. Write reply (C11 OS PAL)</text>
-<text x="160" y="435" text-anchor="middle" class="mono xs">200 OK · loops for next request</text>
+<text x="160" y="435" text-anchor="middle" class="mono xs">200 OK · re-arms socket in core loop</text>
 </svg>
-<figcaption>Figure 1. One request through <code>Web.serve</code> (<span class="tag t-good">Works today</span>). Only socket framing and watchdog timers sit in the C11 Operating System Platform Abstraction Layer (PAL); <code>stdlib:Web</code> parsing, routing, and your handler compile together to native machine code.</figcaption>
+<figcaption>Figure 1. One request through <code>Web.serve</code> in <code>0.99.615a</code> (<span class="tag t-good">Works today</span>). Each core runs its own <code>kqueue</code>, <code>epoll</code>, or <code>io_uring</code> loop with a single-pass C HTTP/1.1 parser and full RFC 9112 chunked request body decoding.</figcaption>
 </figure>
-<p>Follow the four steps inside that dashed worker box. First, the thin C11 OS PAL (Operating System Platform Abstraction Layer) reads from the socket and rejects malformed or oversized <code>Content-Length</code> headers before smuggling bugs can start. Second, <code>stdlib:Web</code> — written in pure Hey and compiled straight through LLVM (Low Level Virtual Machine) alongside your app — parses headers and matches <code>/hello/:name</code>. Third, your <code>hello</code> handler runs inside a per-request failure boundary (and in an upcoming release, <span class="tag t-acc">Decided, coming</span>, inside a 2-instruction thread-local scratch arena reset after each reply). Fourth, the PAL writes the HTTP response and loops on the same TCP (Transmission Control Protocol) <strong>keep-alive</strong> connection so the browser's next click skips a fresh handshake.</p>
-<p>Because each open connection holds onto its worker thread while keep-alive stays open, this default lane flies when a few dozen clients are actively talking — and it's also why section 10 gives you a single-thread readiness poller when 10,000 idle browsers stay parked.</p>
+<p>Follow the four steps inside that dashed worker box. First, the C11 OS PAL (Operating System Platform Abstraction Layer) parses HTTP/1.1 in a single pass, enforcing <code>max_body_bytes</code> (default 1 MiB) on <code>Content-Length</code> and decoding full Request for Comments (RFC) 9112 <code>Transfer-Encoding: chunked</code> request bodies (replacing the pre-<code>0.99.615a</code> <code>501</code> stub) before smuggling bugs can start. Second, <code>stdlib:Web</code> — written in pure Hey and compiled straight through LLVM alongside your app — matches <code>/hello/:name</code>. Third, your <code>hello</code> handler runs inside a per-request failure boundary. Fourth, the PAL writes the HTTP response and keeps the Transmission Control Protocol (TCP) <strong>keep-alive</strong> socket registered in the core's readiness loop so the next request skips both a fresh handshake and thread-spawn overhead.</p>
+<div class="note good">
+<h3>Measured <code>0.99.615a</code> throughput: #1 of 6 languages on both Linux and macOS</h3>
+<p>Verified across <code>n=5</code> runs in the <a href="../hey-bench-scorecard-0.99.615a.html">dual-host <code>0.99.615a</code> benchmark scorecard</a> (comparing C, Rust, Go, Ruby+Puma, Erlang, and Hey):</p>
+<ul>
+<li><strong>Linux <code>x86_64</code> (native <code>io_uring</code> default):</strong> <strong><code>285,468 req/s</code></strong> on <code>web9-plain</code> (<code>1.96&times;</code> Rust, <code>2.30&times;</code> C, <code>1.74&times;</code> Go — <strong>#1 of all 6 languages</strong> across plain, JSON, and path-params routes; <code>1.95&times;</code> C Web geomean).</li>
+<li><strong>macOS <code>arm64</code> (<code>kqueue</code> default):</strong> <strong><code>52,740 req/s</code></strong> (<code>1.25&times;</code> C Web geomean — <strong>#1 of all 6 languages</strong>).</li>
+</ul>
+</div>
 
 <h2 id="heyweb" data-doc-purpose="Move from a small example to a hey_web application.">4. Grow one file into a full <code>hey_web</code> app <span class="tag t-good">Works today</span></h2>
 <p><strong><code>hey_web</code></strong> is a package built right on top of <code>stdlib:Web</code>. It doesn't replace the HTTP server or invent a second router; it adds the conventions you reach for once an app outgrows one file:</p>
@@ -736,81 +743,80 @@ $ curl -s http://localhost:3001/cards
 {"cards":[{"id":1,"front":"hola","back":"hello"},{"id":2,"front":"&lt;b&gt;x&lt;/b&gt;","back":"tags &amp; such"}]}</code></pre>
 <p>To ship onto another machine with the same OS and CPU, copy <code>build/cards</code>, <code>libhey_sqlite3</code>, <code>config/</code>, and <code>db/</code> — no Hey toolchain or source files travel to production. <a href="hey-guide-build-and-deploy-7.html#measured">Guide 7: Build and deploy</a> walks through clean-environment checks, Alpine Linux containers, and zero-downtime Kamal cutovers.</p>
 
-<h2 id="lanes" data-doc-purpose="Compare the transport paths discussed by the article.">10. Thread per socket or readiness loop: which lane fits?</h2>
+<h2 id="lanes" data-doc-purpose="Compare the transport paths discussed by the article.">10. <code>Web.serve</code> thread-per-core vs <code>HeyWebPoller</code>: when to pick each?</h2>
 <figure class="fig">
 <div class="dual-svg">
 <svg role="img" viewBox="0 0 320 340" aria-labelledby="d2at d2ad">
-<title id="d2at">Figure 5a: Default Web.serve transport lane (one thread per open connection)</title>
-<desc id="d2ad">Default Web.serve lane (works today): each open keep-alive socket gets its own OS worker thread. Busy sockets run across multiple CPU cores in parallel; idle keep-alive sockets hold parked threads until the RAM-based connection cap answers 503.</desc>
+<title id="d2at">Figure 5a: Default Web.serve transport lane (thread-per-core kqueue/epoll/io_uring)</title>
+<desc id="d2ad">Default Web.serve lane in 0.99.615a (works today): thread-per-core event loops using kqueue on macOS/BSD and epoll or native io_uring on Linux, with a single-pass C HTTP/1.1 parser and RFC 9112 chunked request body decoding. Reaches 285,468 req/s on Linux io_uring and 52,740 req/s on macOS arm64.</desc>
 <rect class="box" x="6" y="8" width="308" height="324" rx="10"/>
-<text x="160" y="32" text-anchor="middle" class="b">Default: Web.serve</text>
-<text x="160" y="50" text-anchor="middle" class="xs t-good b">works today · multi-core threads</text>
+<text x="160" y="32" text-anchor="middle" class="b">Default: Web.serve (0.99.615a)</text>
+<text x="160" y="50" text-anchor="middle" class="xs t-good b">works today · thread-per-core</text>
 
-<rect class="acc" x="18" y="68" width="66" height="34" rx="6"/><text x="51" y="90" text-anchor="middle" class="xs b">busy</text>
-<rect class="box" x="91" y="68" width="66" height="34" rx="6"/><text x="124" y="90" text-anchor="middle" class="xs">idle</text>
-<rect class="acc" x="164" y="68" width="66" height="34" rx="6"/><text x="197" y="90" text-anchor="middle" class="xs b">busy</text>
-<rect class="box" x="237" y="68" width="65" height="34" rx="6"/><text x="270" y="90" text-anchor="middle" class="xs">idle</text>
+<rect class="good" x="18" y="68" width="88" height="44" rx="6"/>
+<text x="62" y="87" text-anchor="middle" class="xs b">Core 1</text>
+<text x="62" y="103" text-anchor="middle" class="xs">loop + C parse</text>
+<rect class="good" x="116" y="68" width="88" height="44" rx="6"/>
+<text x="160" y="87" text-anchor="middle" class="xs b">Core 2</text>
+<text x="160" y="103" text-anchor="middle" class="xs">loop + C parse</text>
+<rect class="good" x="214" y="68" width="88" height="44" rx="6"/>
+<text x="258" y="87" text-anchor="middle" class="xs b">Core N</text>
+<text x="258" y="103" text-anchor="middle" class="xs">loop + C parse</text>
 
-<line class="ln" x1="51" y1="102" x2="51" y2="132"/>
-<line class="ln" x1="124" y1="102" x2="124" y2="132"/>
-<line class="ln" x1="197" y1="102" x2="197" y2="132"/>
-<line class="ln" x1="270" y1="102" x2="270" y2="132"/>
+<rect class="acc" x="18" y="128" width="284" height="44" rx="6"/>
+<text x="160" y="147" text-anchor="middle" class="xs b">kqueue (macOS) · epoll / io_uring (Linux)</text>
+<text x="160" y="164" text-anchor="middle" class="xs">RFC 9112 chunked requests · 0 extra deps</text>
 
-<rect class="good" x="18" y="134" width="66" height="40" rx="6"/><text x="51" y="159" text-anchor="middle" class="xs b">thread 1</text>
-<rect class="warnb" x="91" y="134" width="66" height="40" rx="6"/><text x="124" y="159" text-anchor="middle" class="xs">parked</text>
-<rect class="good" x="164" y="134" width="66" height="40" rx="6"/><text x="197" y="159" text-anchor="middle" class="xs b">thread 3</text>
-<rect class="warnb" x="237" y="134" width="65" height="40" rx="6"/><text x="270" y="159" text-anchor="middle" class="xs">parked</text>
-
-<text x="160" y="206" text-anchor="middle" class="sm b">1 open socket = 1 worker thread</text>
-<text x="160" y="230" text-anchor="middle" class="xs">• Spreads busy API calls across cores</text>
-<text x="160" y="250" text-anchor="middle" class="xs">• Blocking SQLite only pauses 1 socket</text>
-<text x="160" y="270" text-anchor="middle" class="xs">• 10k idle clients hit thread/503 cap</text>
-<text x="160" y="306" text-anchor="middle" class="xs b t-good">Best for: busy API pools &amp; services</text>
+<text x="160" y="202" text-anchor="middle" class="sm b">Built-in default for Web.serve</text>
+<text x="160" y="226" text-anchor="middle" class="xs">• Linux io_uring: 285,468 req/s (#1 of 6)</text>
+<text x="160" y="246" text-anchor="middle" class="xs">• macOS arm64: 52,740 req/s (#1 of 6)</text>
+<text x="160" y="266" text-anchor="middle" class="xs">• Keep-alive multiplexed on every core</text>
+<text x="160" y="306" text-anchor="middle" class="xs b t-good">Best for: APIs, web apps &amp; chunked uploads</text>
 </svg>
 
 <svg role="img" viewBox="0 0 320 340" aria-labelledby="d2bt d2bd">
-<title id="d2bt">Figure 5b: Opt-in HeyWebPoller readiness loop</title>
-<desc id="d2bd">Opt-in HeyWebPoller lane (works today): 10,000 open connections sit in one OS readiness set (kqueue on macOS, epoll or io_uring on Linux). A single loop thread waits for ready sockets, batches only those with bytes, runs frame -&gt; route -&gt; handler -&gt; write, and loops back.</desc>
+<title id="d2bt">Figure 5b: Opt-in HeyWebPoller package lane</title>
+<desc id="d2bd">Opt-in HeyWebPoller lane (works today): package-level readiness loop over hey_poller (kqueue on macOS, epoll or io_uring on Linux) exposing direct Bytes framing for 206 Partial Content media ranges, binary uploads, and custom Poller socket hooks.</desc>
 <defs>
 <marker id="w5p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--mid)"/></marker>
 </defs>
 <rect class="box" x="6" y="8" width="308" height="324" rx="10"/>
 <text x="160" y="32" text-anchor="middle" class="b">Opt-in: HeyWebPoller</text>
-<text x="160" y="50" text-anchor="middle" class="xs t-good b">works today · 1 readiness loop</text>
+<text x="160" y="50" text-anchor="middle" class="xs t-good b">works today · package poller</text>
 
 <rect class="box" x="20" y="66" width="280" height="42" rx="8"/>
-<text x="160" y="84" text-anchor="middle" class="sm b">10,000 sockets in 1 OS set</text>
+<text x="160" y="84" text-anchor="middle" class="sm b">Direct hey_poller readiness set</text>
 <text x="160" y="100" text-anchor="middle" class="xs">kqueue (macOS) · epoll / io_uring (Linux)</text>
 <line class="ln" x1="160" y1="108" x2="160" y2="128" marker-end="url(#w5p)"/>
 
 <rect class="acc" x="20" y="130" width="130" height="48" rx="8"/>
 <text x="85" y="151" text-anchor="middle" class="b">1. Wait</text>
-<text x="85" y="168" text-anchor="middle" class="xs">who has bytes?</text>
+<text x="85" y="168" text-anchor="middle" class="xs">ready sockets</text>
 
 <rect class="acc" x="170" y="130" width="130" height="48" rx="8"/>
-<text x="235" y="151" text-anchor="middle" class="b">2. Batch</text>
-<text x="235" y="168" text-anchor="middle" class="xs">ready sockets only</text>
+<text x="235" y="151" text-anchor="middle" class="b">2. Bytes</text>
+<text x="235" y="168" text-anchor="middle" class="xs">zero-NUL frame</text>
 <line class="ln" x1="150" y1="154" x2="168" y2="154" marker-end="url(#w5p)"/>
 <line class="ln" x1="235" y1="178" x2="235" y2="198" marker-end="url(#w5p)"/>
 
 <rect class="good" x="20" y="200" width="280" height="50" rx="8"/>
 <text x="160" y="221" text-anchor="middle" class="sm b">3. Frame -&gt; route -&gt; handler -&gt; write</text>
-<text x="160" y="239" text-anchor="middle" class="xs">all on 1 loop thread (don't block!)</text>
+<text x="160" y="239" text-anchor="middle" class="xs">200 / 206 Range / HEAD Bytes replies</text>
 
-<text x="160" y="276" text-anchor="middle" class="xs">• Holds thousands of idle clients in a few MB</text>
-<text x="160" y="306" text-anchor="middle" class="xs b t-acc">Best for: browsers, mobile &amp; streaming</text>
+<text x="160" y="276" text-anchor="middle" class="xs">• Pure-Hey Bytes framer (request.body_bytes)</text>
+<text x="160" y="306" text-anchor="middle" class="xs b t-acc">Best for: binary ranges &amp; custom Poller apps</text>
 </svg>
 </div>
-<figcaption>Figure 5. Same routes, same handlers, same request records — only the socket transport changes (<span class="tag t-good">Works today</span>).</figcaption>
+<figcaption>Figure 5. Same routes, same handlers, same request records — <code>Web.serve</code> now runs thread-per-core <code>kqueue</code>/<code>epoll</code>/<code>io_uring</code> by default (<span class="tag t-good">Works today</span> in <code>0.99.615a</code>), while <code>HeyWebPoller</code> exposes package-level <code>Bytes</code> wire framing.</figcaption>
 </figure>
 <p>You don't rewrite a single controller to switch lanes: routes, handlers, and request values stay identical.</p>
 <div class="cols">
 <div class="note good"><h3>Default: <code>Web.serve</code> <span class="tag t-good">Works today</span></h3>
-<p>Called by <code>HeyWeb.serve(app)</code>. Dedicates one worker thread per open socket. Pick it when a modest pool of connections is constantly busy — internal microservices, load-balanced API backends, or SQLite-heavy routes.</p></div>
+<p>Called by <code>HeyWeb.serve(app)</code>. Runs thread-per-core <code>kqueue</code> (macOS/BSD), <code>epoll</code>, or native Linux <code>io_uring</code> loops with a single-pass C HTTP/1.1 parser and RFC 9112 <code>Transfer-Encoding: chunked</code> request decoding. Pick it by default for APIs, full-stack <code>hey_web</code> apps, and high-concurrency services — no extra native package build required.</p></div>
 <div class="note"><h3>Opt-in: <code>HeyWebPoller</code> <span class="tag t-good">Works today</span></h3>
-<p>Runs one <strong>readiness loop</strong> (<code>kqueue</code> on macOS, <code>epoll</code> or <code>io_uring</code> on Linux): one thread asks the OS which of 10,000 sockets have unread bytes waiting, then serves just that batch. Pick it when you're holding long-lived browser, mobile, or media connections.</p></div>
+<p>Packages <code>hey_poller</code> with pure-Hey <code>Bytes</code> wire framers (<code>HeyWebPollerHttp</code>). Pick it when you need <code>request.body_bytes</code> binary uploads with embedded NUL bytes, <code>206 Partial Content</code> MP4 byte-range responses, or direct <code>Poller.send_bytes</code> socket control.</p></div>
 </div>
-<p><strong>Measured trade-off on a Mac:</strong> With a few dozen busy sockets, <code>Web.serve</code> pushes higher total requests per second because it's spreading work across CPU cores automatically. At thousands of simultaneous keep-alive clients, <code>Web.serve</code> hits its memory-safety connection cap and answers <code>503</code> to new arrivals, while a single <code>HeyWebPoller</code> loop holds all 10,000 connections in a few megabytes and doesn't drop a single one (<a href="hey-reference-performance-10.html">Reference 10: Performance</a>).</p>
+<p><strong>Measured <code>0.99.615a</code> performance:</strong> On the default <code>Web.serve</code> lane, thread-per-core <code>io_uring</code> reaches <strong><code>285,468 req/s</code></strong> on Linux <code>web9-plain</code> (<code>1.96&times;</code> Rust, <code>2.30&times;</code> C, <code>1.74&times;</code> Go; <code>1.95&times;</code> C Web geomean) and thread-per-core <code>kqueue</code> reaches <strong><code>52,740 req/s</code></strong> on macOS <code>arm64</code> (<code>1.25&times;</code> C Web geomean), ranking <strong>#1 of all 6 languages</strong> on both hosts (<a href="hey-reference-performance-10.html">Reference 10: Performance</a>; <a href="../hey-bench-scorecard-0.99.615a.html"><code>0.99.615a</code> scorecard</a>). Because handlers run on the core event loop, offload slow database queries or upstream fetches into <code>Jobs</code> so you don't stall peer sockets on that core.</p>
 <h3>Switch to the poller lane in three steps</h3>
 <p><code>hey_web</code> already pulled in <code>hey_poller</code> during <code>hey package ensure</code>, so you don't add a new dependency. You'll just: (1) import <code>pkg:hey_web/poller</code>, (2) swap the final line to <code>HeyWebPoller.serve_application(app)</code>, and (3) compile your OS's tiny poller C library once.</p>
 <p class="label">server_poller.hey: only the poller import and final serve call change</p>
@@ -840,7 +846,7 @@ $ hey build server_poller.hey -o build/cards-poller</code></pre>
 <li>Start <code>./build/cards-poller</code> from the project root so it locates the compiled poller library automatically, or point <code>HEY_KQUEUE_LIBRARY</code> (macOS) / <code>HEY_EPOLL_LIBRARY</code> (Linux) at its path.</li>
 <li>On the poller lane, <code>workers</code> sets the <em>number of readiness loops</em> sharing the port via <code>SO_REUSEPORT</code>. Linux distributes incoming sockets across loops; macOS doesn't, so keep <code>workers: 1</code> on macOS.</li>
 <li><strong>Watch out:</strong> Handlers execute directly on the loop thread. A slow SQL query or outbound HTTP fetch stalls every socket on that loop — push slow work into <code>Jobs</code>.</li>
-<li>Protocol bounds on this lane: chunked request bodies answer <code>411 Length Required</code>, request headers above 64 KiB answer <code>431</code>, and bodies exceeding <code>max_body_bytes</code> answer <code>413</code>.</li>
+<li>Protocol bounds on the <code>HeyWebPoller</code> lane: chunked request bodies answer <code>411 Length Required</code> (use default <code>Web.serve</code> when you need full RFC 9112 <code>Transfer-Encoding: chunked</code> request body decoding), request headers above 64 KiB answer <code>431</code>, and bodies exceeding <code>max_body_bytes</code> answer <code>413</code>.</li>
 </ul>
 
 <h3 id="poller-bytes">Binary <code>Bytes</code> requests, uploads and media streaming <span class="tag t-good">Works today</span></h3>
@@ -951,9 +957,8 @@ $ HEY_POLLER_BACKEND=io_uring ./build/cards-poller</code></pre>
 <div class="scroll"><table>
 <thead><tr><th>Feature</th><th>Status</th></tr></thead>
 <tbody>
-<tr><td><code>stdlib:Web</code>: routes, <code>Web.dispatch</code>, <code>Web.serve</code> (C11 OS PAL socket framing + pure-Hey LLVM routing/parsing), response helpers, CORS (Cross-Origin Resource Sharing), static files</td><td><span class="tag t-good">Works today</span></td></tr>
+<tr><td><code>stdlib:Web</code>: routes, <code>Web.dispatch</code>, <code>Web.serve</code> (thread-per-core <code>kqueue</code>/<code>epoll</code>/<code>io_uring</code> default, single-pass C HTTP/1.1 parser, RFC 9112 <code>Transfer-Encoding: chunked</code> request decoding, pure-Hey LLVM routing), response helpers, CORS (Cross-Origin Resource Sharing), static files</td><td><span class="tag t-good">Works today</span></td></tr>
 <tr><td>Per-request failure isolation: a crashing handler answers <code>500</code> for that request alone</td><td><span class="tag t-good">Works today</span></td></tr>
-<tr><td>Per-request 2-instruction Thread-Local Storage (<code>TLS</code>) bump scratch arenas in <code>Web.serve</code></td><td><span class="tag t-acc">Decided, coming</span></td></tr>
 <tr><td><code>hey_web</code>: config, router, controllers, ahead-of-time EHY views, <code>Jobs</code> helpers, server, client, auth, request log, pages embed</td><td><span class="tag t-good">Works today</span></td></tr>
 <tr><td>Readiness lane over <code>hey_poller</code> (<code>kqueue</code> / <code>epoll</code>, opt-in <code>io_uring</code>), including binary <code>Bytes</code> uploads and <code>200</code> / <code>206</code> / <code>HEAD</code> media streaming</td><td><span class="tag t-good">Works today</span></td></tr>
 <tr><td>Database packages: <code>hey_sqlite3</code>, <code>hey_postgres</code>, <code>hey_mysql</code>, <code>hey_duckdb</code></td><td><span class="tag t-good">Works today</span>; static <code>import 'native:pkg'</code> + <code>blocking: true</code> check <span class="tag t-acc">Decided, coming</span></td></tr>
@@ -962,7 +967,7 @@ $ HEY_POLLER_BACKEND=io_uring ./build/cards-poller</code></pre>
 <section class="notes" id="notes" aria-labelledby="notes-h">
 <h2 id="notes-h" data-doc-purpose="Follow the evidence notes and qualifications attached to this page.">Notes</h2>
 <ol>
-<li id="n1">A runtime error in a web handler stops only that handler and answers <code>500</code> on its request: commit <code>1bf9dc</code>; pure-Hey <code>stdlib:Web</code> over C11 OS PAL framing + worker capture isolation: <code>0.99.614a</code>.</li>
+<li id="n1">A runtime error in a web handler stops only that handler and answers <code>500</code> on its request: commit <code>1bf9dc</code>; pure-Hey <code>stdlib:Web</code> over C11 OS PAL framing + worker capture isolation: <code>0.99.614a</code>; thread-per-core <code>kqueue</code>/<code>epoll</code>/<code>io_uring</code> default, single-pass C HTTP/1.1 parser, and RFC 9112 <code>Transfer-Encoding: chunked</code> request decoding: <code>0.99.615a</code> (commit <code>14bef6ef1</code>).</li>
 </ol>
 </section>
 <footer>

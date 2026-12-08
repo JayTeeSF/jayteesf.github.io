@@ -9,9 +9,9 @@
 <meta name="hey-docs-rank" content="13">
 <meta name="article-bucket" content="reference">
 <meta name="article-index-rank" content="04">
-<meta name="article-index-desc" content="Actors, compound state updates, asking and answering, non-blocking await, links, monitors, pooled supervisors, mailbox ceilings, and how one failure stays contained.">
+<meta name="article-index-desc" content="Actors, compound state updates, asking and answering, non-blocking await, links, monitors, pooled supervisors, mailbox ceilings, F1 10 ms cooperative loop preemption, F2 cross-worker sleep_heap stealing, and how one failure stays contained.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="description" content="Hey actors from your first counter to pooled supervision trees: declare, spawn, send, ask, await, link, monitor, mailbox_ceiling and supervise; how a failure ends only the actor that caused it; and how 1,000,000 actors fit in 169 MiB on a handful of threads.">
+<meta name="description" content="Hey 0.99.615a actors from your first counter to pooled supervision trees: declare, spawn, send, ask, await, link, monitor, mailbox_ceiling, supervise, F1 10 ms loop preemption (HEY_PREEMPT_MS), F2 cross-worker due sleep_heap stealing, and the macOS 7/7 sweep of Rust Tokio actors.">
 <meta name="article-desc" content="Give long-lived state one actor owner, drop locks from your code, contain crashes inside a single turn, and scale supervision trees across a shared worker pool.">
 <meta name="article-index-title" content="Reference 4: Hey actors and failure">
 <title>Hey actors and failure</title>
@@ -101,7 +101,7 @@ sup>a[href^="#n"]{text-decoration:none;font-size:.75em;padding:0 .1em}
 <body>
 <nav class="hey-docs-nav" aria-label="Hey documentation"><a href="hey-docs-index.html">← Hey docs index</a><span aria-hidden="true">·</span><a href="hey-guide-start-here-first-steps-1.html">Start here: First steps (Guide 1)</a></nav>
 <div class="wrap">
-<p class="eyebrow">Reference 4 of 11 · toolchain 0.99.614a</p>
+<p class="eyebrow">Reference 4 of 11 · toolchain 0.99.615a</p>
 <h1>Actors and failure: give state an owner, and let crashes stay small</h1>
 
 <nav class="youarehere" aria-label="Where this page sits in the Hey documentation">
@@ -118,9 +118,9 @@ sup>a[href^="#n"]{text-decoration:none;font-size:.75em;padding:0 .1em}
 <p class="lede">You've got state that has to outlive a single function call: a live visit counter, a shopping cart, an open socket, or a game room. The moment two callers touch that state at once, locks and shared variables start inviting race conditions. In Hey, you give that state to an <strong>actor</strong>—a tiny owner with a private mailbox. Nobody else can read or mutate its fields; callers send immutable messages, and if a handler crashes, <strong>only that actor stops</strong>.</p>
 
 <div class="summary"><strong>What you can do by the end of this page</strong>
-Declare stateful actors with <code>set count += 1</code>, request replies with explicit timeouts via <code>Actor.call</code>, wait on sockets or pipes inside an actor with <code>await</code> without tying up a thread, cap runaway queues with <code>mailbox_ceiling</code>, and build pooled <code>supervise</code> trees—all <span class="badge b-works">works today</span> in <code>0.99.614a</code>.<sup><a href="#n1">1</a></sup> Not sure you need stateful ownership? Check <a href="hey-reference-workers-jobs-streams-5.html#choose">Actor, worker pool, Job, stream, or plain function?</a> first.</div>
+Declare stateful actors with <code>set count += 1</code>, request replies with explicit timeouts via <code>Actor.call</code>, wait on sockets or pipes inside an actor with <code>await</code> without tying up a thread, cap runaway queues with <code>mailbox_ceiling</code>, rely on 10 ms cooperative loop preemption (<code>HEY_PREEMPT_MS</code>) and cross-worker due-timer stealing so busy loops never starve sleepers, and build pooled <code>supervise</code> trees—all <span class="badge b-works">works today</span> in <code>0.99.615a</code>.<sup><a href="#n1">1</a></sup> Not sure you need stateful ownership? Check <a href="hey-reference-workers-jobs-streams-5.html#choose">Actor, worker pool, Job, stream, or plain function?</a> first.</div>
 
-<p class="legend">Status chips: <span class="badge b-works">works today</span> compiled and verified by the documentation check on <code>0.99.614a</code>. <span class="badge b-decided">decided and coming</span> ruled for the next release, not in this binary yet. <span class="badge b-proposed">proposed</span> under design.</p>
+<p class="legend">Status chips: <span class="badge b-works">works today</span> compiled and verified by the documentation check on <code>0.99.615a</code>. <span class="badge b-decided">decided and coming</span> ruled for the next release, not in this binary yet. <span class="badge b-proposed">proposed</span> under design.</p>
 
 <nav class="toc" aria-label="Contents"><strong>Questions this page answers</strong><ol>
 <li><a href="#owner">How do I update shared state without a lock?</a></li>
@@ -517,7 +517,7 @@ $ echo $?
 <tr><td>Actor turn</td><td>that actor only</td><td><code>error: stack overflow</code> delivered to links, monitors, and supervisor</td><td><span class="badge b-works">works today</span> Unwinds cleanly at the Mid-Level Intermediate Representation (<code>MIR</code>) safepoint boundary.</td></tr>
 <tr><td>Job attempt</td><td>that attempt only</td><td>Retries run, then dead letter of kind <code>runtime_error</code></td><td><span class="badge b-works">works today</span> Unwinds onto the Job attempt's recovery point.</td></tr>
 </tbody></table></div>
-<p>Under the hood in <code>0.99.614a</code>, <code>MIR</code> places a safepoint check at function entries and unbounded loop back-edges (hoisting safepoints out of proven bounded loops so SIMD vectorization runs unobstructed) against a 64 KiB <code>HEY_STACK_RESERVE</code> watermark above the bottom of the thread or <code>256 KiB</code> pooled fiber stack (<span class="badge b-works">works today</span>; lowering remaining checks to a single inline <code>@hey_safepoint_armed</code> load is <span class="badge b-decided">decided and coming</span>).</p>
+<p>Under the hood in <code>0.99.615a</code>, <code>MIR</code> places stack-watermark checks against a 64 KiB <code>HEY_STACK_RESERVE</code> above the bottom of the thread or <code>256 KiB</code> pooled fiber stack, strip-mines safepoints every 4,096 loop iterations (hoisting them out of bounded inner loops so SIMD vectorization runs unobstructed), and checks the monitor-armed <code>hey_safepoint_armed</code> flag to trigger <code>F1</code> 10 ms cooperative loop preemption via <code>hey_fiber_preempt_yield</code> (<span class="badge b-works">works today</span>).</p>
 
 <h3>Try it: crash one actor while its neighbor keeps working</h3>
 <div class="puzzle"><strong>What would you predict?</strong> <code>Fragile</code> calls <code>fail</code> on its first message. Will <code>Steady</code> still print? And what exit code does the program return?</div>
@@ -672,53 +672,58 @@ $ echo $?
 </details>
 
 <h2 id="runs" data-doc-purpose="Read how actors share runtime threads.">7. How do a million actors share a few CPU threads?</h2>
-<p>An idle Hey actor doesn't own an OS thread and doesn't carry a call stack—it's a ~172-byte struct in Random-Access Memory (<code>RAM</code>) holding its state slots and an intrusive Multi-Producer, Single-Consumer (<code>MPSC</code>) mailbox pointer. One worker thread per CPU core (you're free to override with <code>HEY_WORKERS=4</code>) drains runnable actors from a lock-free 4,096-slot local queue—plus a Last-In, First-Out (<code>LIFO</code>) run-next slot—and steals half of a busy neighbor's queue when it's idle.</p>
+<p>An idle Hey actor doesn't own an OS thread and doesn't carry a call stack—it's a ~172-byte struct in Random-Access Memory (<code>RAM</code>) holding its state slots and an intrusive Multi-Producer, Single-Consumer (<code>MPSC</code>) mailbox pointer. One worker thread per CPU core (you're free to override with <code>HEY_WORKERS=4</code>) drains runnable actors from a lock-free 4,096-slot local queue—plus a Last-In, First-Out (<code>LIFO</code>) run-next slot—steals half of a busy neighbor's queue when it's idle, and in <code>0.99.615a</code> also steals due timed fibers from busy neighbors' <code>sleep_heap</code>s (<code>F2</code>) while cooperatively preempting tight compute loops every 10 ms (<code>F1</code>).</p>
 
 <figure class="fig">
-<svg viewBox="0 0 320 390" role="img" aria-labelledby="d2t d2d">
-<title id="d2t">M:N work-stealing actor scheduler running 1,000,000 actors on N worker threads</title>
-<desc id="d2d">1,000,000 idle actors sit in RAM (~172 B each, 169 MiB Resident Set Size on Linux x86_64 in 0.667 s, 205 MiB in 0.736 s on Apple M5 Ultra) using 0 OS threads. When mail arrives, an actor enters Worker 1's 4,096-slot queue; idle Worker 2 steals half the queue in one atomic step. Works today.</desc>
+<svg viewBox="0 0 320 416" role="img" aria-labelledby="d2t d2d">
+<title id="d2t">M:N work-stealing actor scheduler with F1 10 ms preemption and F2 cross-worker sleep_heap stealing</title>
+<desc id="d2d">1,000,000 idle actors sit in RAM (~172 B each: 0.826 s / 205 MiB on Apple M5 Ultra, sweeping Rust Tokio 7/7; 1.528 s / 160 MiB #1 on Linux x86_64) using 0 OS threads. When mail arrives, an actor enters Worker 1's 4,096-slot queue; F1 preempts tight loops every 10 ms via hey_safepoint_armed; idle Worker 2 steals half the runnable queue or steals due sleep_heap fibers guarded by atomic stealable_sleepers. Works today in 0.99.615a.</desc>
 <defs><marker id="ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="arrowhead"/></marker></defs>
-<rect x="6" y="6" width="308" height="378" rx="12" class="box2"/>
-<text x="16" y="29" class="bold">M:N work-stealing pool</text>
+<rect x="6" y="6" width="308" height="404" rx="12" class="box2"/>
+<text x="16" y="29" class="bold">M:N work-stealing pool (0.99.615a)</text>
 <rect x="202" y="13" width="102" height="22" rx="11" class="good"/>
 <text x="253" y="28" text-anchor="middle" class="small bold t-good">works today</text>
 
 <rect x="16" y="44" width="288" height="84" rx="9" class="box"/>
 <text x="26" y="66" class="bold">Parked actors: 0 threads, 0 stacks</text>
-<circle cx="34" cy="86" r="6" class="acc"/><circle cx="54" cy="86" r="6" class="acc"/><circle cx="74" cy="86" r="6" class="acc"/><circle cx="94" cy="86" r="6" class="acc"/><circle cx="114" cy="86" r="6" class="acc"/><circle cx="134" cy="86" r="6" class="acc"/>
-<text x="150" y="90" class="small muted">1M in 0.667 s (169 MiB Linux)</text>
-<text x="26" y="114" class="small t-acc">0.736 s (205 MiB M5 Ultra) · ~172 B idle</text>
+<circle cx="34" cy="86" r="5.5" class="acc"/><circle cx="52" cy="86" r="5.5" class="acc"/><circle cx="70" cy="86" r="5.5" class="acc"/><circle cx="88" cy="86" r="5.5" class="acc"/><circle cx="106" cy="86" r="5.5" class="acc"/>
+<text x="122" y="90" class="small muted">1M: 0.826s M5 · 1.528s Linux</text>
+<text x="26" y="114" class="small t-acc">Sweeps Tokio 7/7 on macOS · ~172 B idle</text>
 
 <path d="M160 128 L160 154" class="accline" marker-end="url(#ar2)"/>
 <text x="168" y="146" class="small muted">mail arrives -&gt; runnable</text>
 
-<rect x="16" y="158" width="288" height="92" rx="9" class="acc"/>
+<rect x="16" y="158" width="288" height="106" rx="9" class="acc"/>
 <text x="26" y="180" class="bold">Worker thread 1 (busy core)</text>
 <rect x="26" y="188" width="268" height="26" rx="5" class="good"/>
-<text x="160" y="206" text-anchor="middle" class="small bold">running up to 64 msgs/turn</text>
-<text x="26" y="236" class="small">Local ring (4,096 slots) + LIFO run-next</text>
+<text x="160" y="206" text-anchor="middle" class="small bold">up to 64 msgs/turn · F1 10 ms preempt</text>
+<text x="26" y="234" class="small">Local ring (4,096 slots) + LIFO run-next</text>
+<text x="26" y="253" class="small muted">Local sleep_heap (CLOCK_UPTIME_RAW)</text>
 
-<path d="M160 250 L160 278" class="accline" marker-end="url(#ar2)"/>
-<text x="168" y="269" class="small bold t-acc">steals half in 1 atomic op</text>
+<path d="M160 264 L160 294" class="accline" marker-end="url(#ar2)"/>
+<text x="168" y="277" class="small bold t-acc">steals half queue</text>
+<text x="168" y="291" class="small bold t-acc">+ F2 due timers</text>
 
-<rect x="16" y="282" width="288" height="86" rx="9" class="box"/>
-<text x="26" y="304" class="bold">Worker thread 2..N (N = CPU cores)</text>
-<text x="26" y="326" class="small">Steals when busy; sleeps in kernel when idle</text>
-<text x="26" y="348" class="small muted">spawn + supervise both run on this pool</text>
+<rect x="16" y="298" width="288" height="98" rx="9" class="box"/>
+<text x="26" y="320" class="bold">Worker thread 2..N (N = CPU cores)</text>
+<text x="26" y="342" class="small">F2: steals due sleep_heap fibers when</text>
+<text x="26" y="361" class="mono t-good">stealable_sleepers &gt; 0 (0-cost idle)</text>
+<text x="26" y="382" class="small muted">spawn + supervise both run on this pool</text>
 </svg>
-<figcaption>Figure 4. Idle actors cost RAM only; active actors share one worker per core (<span class="badge b-works">works today</span>). Read <a href="hey-actors-million-actors-2.html">How Hey runs a million actors</a> for the full benchmark breakdown.</figcaption>
+<figcaption>Figure 4. Idle actors cost RAM only; active actors share one worker per core with <code>F1</code> 10 ms loop preemption and <code>F2</code> cross-worker stealing of due <code>sleep_heap</code> fibers (<span class="badge b-works">works today</span> in <code>0.99.615a</code>). Read <a href="hey-actors-million-actors-2.html">How Hey runs a million actors</a> for the deep-dive scheduler internals.</figcaption>
 </figure>
 
 <div class="scroll"><table>
-<thead><tr><th>Runtime capability</th><th>Measured behavior in <code>0.99.614a</code></th><th>Status</th></tr></thead><tbody>
+<thead><tr><th>Runtime capability</th><th>Measured behavior in <code>0.99.615a</code></th><th>Status</th></tr></thead><tbody>
 <tr><td>M:N worker pool + Vyukov lock-free MPSC mailbox + work stealing</td><td>1 worker per core by default (<code>HEY_WORKERS</code> overrides); both <code>spawn</code> and <code>supervise</code> run pooled, and interactive <code>hey -i</code> compiles through the same native pipeline.</td><td><span class="badge b-works">works today</span></td></tr>
-<tr><td><code>actor-spawn_million</code> (1,000,000 live actors)</td><td><strong>0.667 s</strong> and <strong>169 MiB</strong> Resident Set Size (<code>RSS</code>) on Linux <code>x86_64</code>; <strong>0.736 s</strong> and <strong>205 MiB</strong> on macOS Apple M5 Ultra (beating Go's <code>1.031 s</code> / <code>2,758 MiB</code> and Erlang's <code>1.434 s</code> / <code>3,284 MiB</code>).</td><td><span class="badge b-works">works today</span></td></tr>
-<tr><td>Fiber-parked <code>sleep ms</code> &amp; per-worker <code>kqueue</code>/<code>epoll</code> socket netpoll inside an actor</td><td><code>256 KiB</code> pooled fibers park on timers (<code>actor-sleepers2000</code> in <code>0.111 s</code>) and on sockets/listeners via thread-local <code>HeyNetpollSlot</code> (<code>0</code> spare OS thread handoffs across hundreds of waiting actors).</td><td><span class="badge b-works">works today</span></td></tr>
+<tr><td><strong>macOS <code>arm64</code> actor suite (7 cells, Apple M5 Ultra, <code>n=5</code>)</strong></td><td><strong>Sweeps Rust Tokio <code>1.53.1</code> 7/7 and Erlang OTP 29 7/7</strong>; <strong>#1 overall on 4/7</strong> (<code>spawn_million</code> <strong><code>0.826 s</code></strong> / <code>205 MiB</code>, <code>ring2</code> <strong><code>0.0793 s</code></strong>, <code>ring100k</code> <strong><code>0.253 s</code></strong>, <code>sleepers120</code> <strong><code>0.106 s</code></strong>) and #2 on 3/7 (<code>pairs</code> <code>0.193 s</code> vs Rust <code>0.304 s</code>, <code>fanin</code> <code>1.301 s</code> vs Rust <code>1.506 s</code>, <code>sleepers2000</code> <code>0.112 s</code> vs Rust <code>0.114 s</code>).</td><td><span class="badge b-works">works today</span></td></tr>
+<tr><td><strong>Linux <code>x86_64</code> <code>actor-spawn_million</code> (Hetzner <code>ccx33</code>, <code>n=5</code>)</strong></td><td><strong>#1 overall</strong> at <strong><code>1.528 s</code></strong> and <code>159.5 MiB</code> RSS (beating Rust Tokio <code>1.832 s</code> / <code>994.5 MiB</code> and Go <code>2.930 s</code> / <code>2,756 MiB</code>).</td><td><span class="badge b-works">works today</span></td></tr>
+<tr><td><strong><code>F1</code> 10 ms cooperative loop preemption (<code>HEY_PREEMPT_MS</code>)</strong></td><td>A background monitor thread arms <code>hey_safepoint_armed</code> after <code>10 ms</code> (override via <code>HEY_PREEMPT_MS</code>); long-running actor loops check the flag at 4,096-iteration strip-mined safepoints and yield cleanly via <code>hey_fiber_preempt_yield</code> so tight CPU turns can't monopolize a core.</td><td><span class="badge b-works">works today</span></td></tr>
+<tr><td><strong><code>F2</code> cross-worker stealing of due <code>sleep_heap</code> fibers + netpoll</strong></td><td><code>256 KiB</code> pooled fibers park on timers (using low-overhead <code>CLOCK_UPTIME_RAW</code> on macOS) and on sockets/listeners via thread-local <code>HeyNetpollSlot</code>. When a worker is busy inside a compute turn, idle workers steal due fibers from its <code>sleep_heap</code>—guarded by an atomic <code>stealable_sleepers</code> counter for a zero-overhead fast path when no sleepers are pending.</td><td><span class="badge b-works">works today</span></td></tr>
 </tbody></table></div>
 
 <h2 id="messages" data-doc-purpose="Understand message sharing and copying costs.">8. What does sending a message cost today vs next?</h2>
-<p>Scalars, short 16-byte inline strings, and sole-owned dense/boxed <code>Array</code> or <code>Record</code> messages cross a mailbox in <code>O(1)</code> in <code>0.99.614a</code> (<code>hey_value_isolate_owned</code> transfers sole-owned non-region arrays and records in place with <code>0</code> <code>malloc</code> and <code>0</code> <code>memcpy</code>, cloning only shared or region-backed subtrees), while queued turns can still miss the Level-1 (<code>L1</code>) CPU cache. Two decided runtime upgrades close that remaining gap:</p>
+<p>Scalars, short 16-byte inline strings, and sole-owned dense/boxed <code>Array</code> or <code>Record</code> messages cross a mailbox in <code>O(1)</code> in <code>0.99.615a</code> (<code>hey_value_isolate_owned</code> transfers sole-owned non-region arrays and records in place with <code>0</code> <code>malloc</code> and <code>0</code> <code>memcpy</code>, cloning only shared or region-backed subtrees), and Goose 2-instruction per-turn Thread-Local Storage (<code>TLS</code>) bump arenas reclaim temporary turn scratch in <code>O(1)</code>. Bounded inline turns on idle receivers remain queued next:</p>
 
 <figure class="fig">
 <svg viewBox="0 0 320 356" role="img" aria-labelledby="d5t d5d">
@@ -754,13 +759,13 @@ $ echo $?
 
 <div class="scroll"><table>
 <thead><tr><th>Message &amp; memory optimization</th><th>What it buys you</th><th>Status</th></tr></thead><tbody>
-<tr><td><strong>Zero-copy shared &amp; moved local messages:</strong> atomic freeze-on-share reference counts plus unique-owner (<code>RC == 1</code>) moves in <code>hey_value_isolate_owned</code>.</td><td>Sending a 10,000-element <code>Array</code> or nested <code>Record</code> costs <code>O(1)</code> pointer handoff instead of a deep copy.</td><td><span class="badge b-decided">decided and coming</span></td></tr>
+<tr><td><strong>Zero-copy sole-owner local messages:</strong> unique-owner (<code>RC == 1</code>) moves in <code>hey_value_isolate_owned</code> plus Goose 2-instruction turn bump arenas (<code>B8</code>).</td><td>Sole-owned <code>Array</code> or <code>Record</code> messages transfer in <code>O(1)</code> with <code>0</code> copies, and temporary turn JSON/strings reclaim in 1 cursor store with zero RC traffic.</td><td><span class="badge b-works">works today</span></td></tr>
+<tr><td><strong>Zero-copy frozen shared subtrees:</strong> atomic freeze-on-share reference counts when sending shared immutable graphs across actors.</td><td>Eliminates deep clones even when the sender retains its own binding after <code>send</code>.</td><td><span class="badge b-decided">decided and coming</span></td></tr>
 <tr><td><strong>Bounded inline turns (<code>L-ACT-36</code>):</strong> sending to an idle pooled actor runs its turn immediately on the caller's worker thread (up to depth 4) inside its own recovery boundary.</td><td>Skips queue insertion and cross-core wake-up for request/reply pipelines.</td><td><span class="badge b-decided">decided and coming</span></td></tr>
-<tr><td><strong>Goose 2-instruction turn bump arenas (<code>B8</code>):</strong> marks a thread-local slab before each turn and resets the cursor in 1 store when the turn finishes (promoting only mutated <code>state</code> or sent values).</td><td>Temporary JSON records and strings built inside a turn allocate with zero RC traffic and free in <code>O(1)</code>.</td><td><span class="badge b-decided">decided and coming</span></td></tr>
 </tbody></table></div>
 
 <h2 id="next" data-doc-purpose="Read the mailbox, long-turn and stopping concerns.">9. What happens when senders outrun a mailbox or a turn runs long?</h2>
-<p>What if ten fast producers hammer one slow actor? Hey won't drop messages behind your back and won't turn <code>send</code> into a blocking call that deadlocks actor rings. Instead, we pair <strong>Pony-style sender backpressure</strong> with a <strong>fail-fast mailbox ceiling</strong> (<code>C8</code>)—and both <span class="badge b-works">works today</span>!<sup><a href="#n5">5</a>,<a href="#n7">7</a></sup></p>
+<p>What if ten fast producers hammer one slow actor, or one actor enters a heavy CPU loop while another actor's timer expires? Hey handles both without hidden message drops or deadlocks: <strong>Pony-style sender backpressure</strong> paired with a <strong>fail-fast mailbox ceiling</strong> (<code>C8</code>) defends against mailbox floods, while <code>0.99.615a</code> adds <strong><code>F1</code> 10 ms cooperative loop preemption</strong> (<code>HEY_PREEMPT_MS</code>) and <strong><code>F2</code> cross-worker stealing of due <code>sleep_heap</code> fibers</strong> so compute-heavy turns never starve sibling actors or timers—all <span class="badge b-works">works today</span>!<sup><a href="#n5">5</a>,<a href="#n7">7</a></sup></p>
 
 <figure class="fig">
 <svg viewBox="0 0 320 358" role="img" aria-labelledby="d6t d6d">
@@ -819,15 +824,17 @@ $ echo $?
 <thead><tr><th>Guardrail</th><th>How Hey handles it</th><th>Status</th></tr></thead><tbody>
 <tr><td>Fast senders outrunning a receiver</td><td>Scheduler pauses senders feeding an overloaded or unscheduled receiver until it takes a turn—zero dropped mail, no <code>try_send</code> boilerplate.</td><td><span class="badge b-works">works today</span></td></tr>
 <tr><td>Hard mailbox ceiling (<code>mailbox_ceiling: N</code>)</td><td>Default <code>1,048,576</code> messages (or custom <code>N &gt;= 1</code> on <code>spawn</code> / <code>supervise</code>). Checked on the receiver side at turn start so <code>send</code> pays zero lookup cost; past <code>N</code>, the receiver stops with <code>budget: mailbox_ceiling</code> and notifies monitors/supervisors.<sup><a href="#n7">7</a></sup></td><td><span class="badge b-works">works today</span></td></tr>
-<tr><td>CPU turn budgets &amp; bounded <code>stop</code> timeout</td><td>Compiler safepoints check a per-turn time budget (warning past soft limit, failing the turn past hard budget); <code>stop</code> and <code>Jobs.cancel</code> wait gracefully, then interrupt after 5 seconds and release owned handles.<sup><a href="#n8">8</a></sup></td><td><span class="badge b-decided">decided and coming</span></td></tr>
+<tr><td><strong>Long compute loops (<code>F1</code> 10 ms preemption)</strong></td><td>A monitor thread arms <code>hey_safepoint_armed</code> after <code>10 ms</code> (tunable via <code>HEY_PREEMPT_MS</code>); loops check the flag at strip-mined safepoints and yield via <code>hey_fiber_preempt_yield</code> so sibling actors stay responsive without sacrificing tight-loop speed.</td><td><span class="badge b-works">works today</span></td></tr>
+<tr><td><strong>Due timers behind a busy worker (<code>F2</code> timer stealing)</strong></td><td>Idle workers steal due fibers straight out of a busy neighbor's <code>sleep_heap</code>, guarded by an atomic <code>stealable_sleepers</code> counter so steady-state dispatch pays zero extra work when no sleepers are waiting.</td><td><span class="badge b-works">works today</span></td></tr>
+<tr><td>Hard CPU turn budgets &amp; bounded <code>stop</code> timeout</td><td>Per-turn hard kill budget (failing the turn past a hard wall ceiling) and 5-second graceful-then-interrupt <code>stop</code> / <code>Jobs.cancel</code> teardown.<sup><a href="#n8">8</a></sup></td><td><span class="badge b-decided">decided and coming</span></td></tr>
 <tr><td>Blocking C Foreign Function Interface (<code>FFI</code>) calls inside actors</td><td>Compile-time refusal of <code>blocking: true</code> native functions inside actor handlers and <code>Web.serve</code> routes (<code>L-ACT-37</code>)—offload blocking C calls to <code>Workers</code> or <code>Jobs</code> (<a href="hey-reference-native-code-and-c-8.html#limits">Reference 8</a>).</td><td><span class="badge b-decided">decided and coming</span></td></tr>
 </tbody></table></div>
 
 <h2 id="sources" data-doc-purpose="Inspect the source references and background reading for this page.">10. Where do these numbers and rulings come from?</h2>
 <ul>
-<li>Every <span class="badge b-works">works today</span> example on this page is compiled and executed against <code>hey 0.99.614a</code> by <code>doc_examples_check.rb</code>.</li>
-<li><code>actor-spawn_million</code>, <code>actor-ring2</code>, <code>actor-ring100k</code>, and <code>actor-sleepers2000</code> measurements come from the <code>0.99.613a</code> <code>n=5</code> Linux <code>x86_64</code> and macOS Apple M5 Ultra scorecards (<a href="hey-reference-performance-10.html#score">Reference 10 §2</a>).</li>
-<li>Architectural rulings live in the <a href="hey-decisions.html">decision ledger</a>: fail-fast containment, run-to-completion turns, <code>await</code>, pooled supervision, mailbox backpressure + <code>C8</code> ceiling, inline turns, and safepoint budgets.</li>
+<li>Every <span class="badge b-works">works today</span> example on this page is compiled and executed against <code>hey 0.99.615a</code> by <code>doc_examples_check.rb</code>.</li>
+<li><code>actor-spawn_million</code>, <code>actor-ring2</code>, <code>actor-ring100k</code>, <code>actor-pairs</code>, <code>actor-fanin</code>, <code>actor-sleepers120</code>, and <code>actor-sleepers2000</code> measurements come from the <a href="../hey-bench-scorecard-0.99.615a.html"><code>0.99.615a</code> <code>n=5</code> macOS Apple M5 Ultra and Linux <code>x86_64</code> scorecards</a> (<a href="hey-reference-performance-10.html#score">Reference 10 §2</a>).</li>
+<li>Architectural rulings live in the <a href="hey-decisions.html">decision ledger</a>: fail-fast containment, run-to-completion turns, <code>await</code>, pooled supervision, mailbox backpressure + <code>C8</code> ceiling, <code>F1</code> cooperative preemption, <code>F2</code> due-timer stealing, inline turns, and safepoint budgets.</li>
 </ul>
 
 <h2 id="read-next" data-doc-purpose="Choose a related guide or reference to read next.">Where should I go next?</h2>
@@ -853,7 +860,7 @@ $ echo $?
 <li id="n5">Senders pause when feeding a fan-in receiver that is queued or overloaded: commit <code>87dbc1</code>.</li>
 <li id="n6"><code>await handles, timeout_ms, tag</code> ends the turn and delivers <code>io_completion</code>: ledger rows <code>L-ACT-14</code> and <code>L-ACT-40</code> (<code>HeyMirLowering.hey</code> + <code>hey_rt_actors.c</code>).</li>
 <li id="n7">Pony-style backpressure plus fail-fast <code>mailbox_ceiling</code> (<code>C8</code>): ledger row <code>L-ACT-15</code> (<code>hey_rt_actors.c</code>).</li>
-<li id="n8">Per-turn CPU budgets, safepoints, and 5-second graceful-then-interrupt stopping: ledger rows <code>L-ACT-17</code>, <code>L-ACT-20..23</code>, and <code>L-ACT-35</code>.</li>
+<li id="n8">Per-turn CPU budgets, safepoints, and 5-second graceful-then-interrupt stopping: ledger rows <code>L-ACT-17</code>, <code>L-ACT-20..23</code>, and <code>L-ACT-35</code>. <code>F1</code> 10 ms cooperative loop preemption (<code>HEY_PREEMPT_MS</code>, <code>hey_safepoint_armed</code> + <code>hey_fiber_preempt_yield</code>) and <code>F2</code> cross-worker stealing of due <code>sleep_heap</code> fibers (<code>stealable_sleepers</code> + macOS <code>CLOCK_UPTIME_RAW</code>) shipped in <code>0.99.615a</code> (<code>14bef6ef1</code>).</li>
 </ol>
 </section>
 <p class="site-copyright" role="contentinfo" style="margin:2.5rem 0 0;padding-top:0.85rem;border-top:1px solid rgba(128,128,128,0.28);font-size:0.85rem;opacity:0.78">© 2014–2027 JayTeeSF. All rights reserved.</p>
