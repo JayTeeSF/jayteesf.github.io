@@ -78,14 +78,14 @@ footer{margin-top:2.8rem;padding-top:1rem;border-top:1px solid var(--line);color
 <h1>When fast senders flood a slow actor, what should give?</h1>
 
 <div class="redirect-banner" role="note">
-<p><strong>Decision shipped!</strong> Both parts of the ruling explained on this page—Pony-style sender throttling and the fail-fast <code>mailbox_ceiling</code> guard (<code>C8</code>)—ship in <code>0.99.616a</code> alongside inline <code>&lt;= 16 B</code> <code>HeyMsgBatch</code> mailboxes (driving <code>actor-fanin</code> to <strong><code>1.141 s</code></strong> on macOS, 26% faster than Rust Tokio <code>1.546 s</code>, and <strong>#1</strong> Linux <code>actor-spawn_million</code> at <strong><code>1.188 s</code></strong>; <a href="../hey-bench-scorecard-0.99.616a.html"><code>0.99.616a</code> scorecard</a> · <a href="../hey-bench-scorecard.html">latest</a>). For live syntax and runnable examples, go straight to <a href="hey-reference-actors-and-failure-4.html#next"><strong>Reference 4 §9: Mailboxes and ceilings</strong></a>. We've kept this compact brief online to preserve the cross-runtime trade-off record.</p>
+<p><strong>Decision shipped!</strong> Both parts of this ruling—Pony-style sender throttling and the fail-fast <code>mailbox_ceiling</code> guard—ship today in 0.99.616a; go straight to <a href="hey-reference-actors-and-failure-4.html#next"><strong>Reference 4 §9: Mailboxes and ceilings</strong></a> for live syntax and runnable examples. We've kept this compact brief online to preserve the cross-runtime trade-off record (see the <a href="../hey-bench-scorecard-0.99.616a.html">0.99.616a scorecard</a> or <a href="../hey-bench-scorecard.html">latest</a> for live numbers).</p>
 </div>
 
-<p class="lede">Ten producers fire messages at one slow database-writer actor. Something's got to give: either random-access memory (<code>RAM</code>) grows until the operating system (<code>OS</code>) kills your process, senders block and risk cycle deadlocks, messages drop on the floor, or the runtime throttles senders and caps the blast radius.</p>
+<p class="lede">Ten producers fire messages at one slow database-writer actor. Something's got to give: either random-access memory (RAM) grows until the operating system (OS) kills your process, senders block and risk cycle deadlocks, messages drop on the floor, or the runtime throttles senders and caps the blast radius.</p>
 
 <section class="summary">
 <h2 id="short-version" data-doc-purpose="Get the earlier mailbox policy question." style="border:0;margin:0 0 .4rem;padding:0;font-size:1.15rem">Hey's ruling (Option B + Option E) <span class="badge b-works">works today</span></h2>
-<p style="margin:0"><code>send target, msg</code> stays a non-blocking statement that never drops mail and never returns an error you can forget to check. When a receiver falls behind, the scheduler pauses fast senders between turns (Option B, Pony muting). If an external burst still pushes a mailbox past its hard ceiling (<code>spawn Slow(mailbox_ceiling: N)</code>, default <code>1,048,576</code>), the overloaded receiver fails fast with <code>budget: mailbox_ceiling</code> so its supervisor can act (Option E, ledger row <code>L-ACT-15</code>).</p>
+<p style="margin:0"><code>send target, msg</code> stays a non-blocking statement that never drops mail and never returns an error you can forget to check. When a receiver falls behind, the scheduler pauses fast senders between turns (Option B, Pony muting). If an external burst still pushes a mailbox past its hard ceiling (<code>spawn Slow(mailbox_ceiling: N)</code>, default 1,048,576), the overloaded receiver fails fast with <code>budget: mailbox_ceiling</code> so its supervisor can act (Option E).</p>
 </section>
 
 <h2 id="what-hey-does" data-doc-purpose="Read the mailbox behavior recorded by the essay.">1. What runs in Hey 0.99.616a right now?</h2>
@@ -111,7 +111,7 @@ $ echo $?
 0</code></pre>
 
 <h2 id="the-six-things-a-runtime-can-do-when-a-mailbox-is-full" data-doc-purpose="Compare six responses to a full mailbox.">2. What are the six ways any runtime can answer a full mailbox?</h2>
-<p>Every single-mechanism answer trades an Out-Of-Memory (<code>OOM</code>) crash for cycle deadlocks, boilerplate error plumbing, or lost data—which is why Hey pairs two mechanisms instead:</p>
+<p>Every single-mechanism answer trades an Out-Of-Memory (OOM) crash for cycle deadlocks, boilerplate error plumbing, or lost data—which is why Hey pairs two mechanisms instead:</p>
 
 <figure class="fig">
 <div class="dual-svg">
@@ -141,7 +141,7 @@ $ echo $?
 
 <svg viewBox="0 0 320 356" role="img" aria-labelledby="mb2t mb2d">
 <title id="mb2t">Hey's combined B plus E policy: scheduler muting plus C8 mailbox_ceiling</title>
-<desc id="mb2d">Works today in 0.99.616a: Option B pauses fast actor senders in the scheduler so ordinary bursts smooth out with zero drops (aided by inline 16 B HeyMsgBatch mailboxes); Option E (mailbox_ceiling, default 1,048,576) checks backlog on the receiver side and fails only the overloaded actor so its supervisor can restart or shed load.</desc>
+<desc id="mb2d">Works today in 0.99.616a: Option B pauses fast actor senders in the scheduler so ordinary bursts smooth out with zero drops (aided by small inline message payloads); Option E (mailbox_ceiling, default 1,048,576) checks backlog on the receiver side and fails only the overloaded actor so its supervisor can restart or shed load.</desc>
 <rect x="6" y="6" width="308" height="344" rx="12" class="box2"/>
 <text x="16" y="29" class="bold t-good">Hey: B + E</text>
 <rect x="202" y="13" width="102" height="22" rx="11" class="good"/>
@@ -169,7 +169,7 @@ $ echo $?
 <div class="scroll"><table>
 <thead><tr><th>Runtime</th><th>Default queue</th><th>Overload mechanism</th></tr></thead>
 <tbody>
-<tr><td><strong>Erlang / Bogdan's Erlang Abstract Machine (<code>BEAM</code>)</strong></td><td>Unbounded</td><td>Synchronous <code>gen_server:call</code> pacing, GenStage demand, optional <code>max_heap_size</code> kill.</td></tr>
+<tr><td><strong>Erlang / Bogdan's Erlang Abstract Machine (BEAM)</strong></td><td>Unbounded</td><td>Synchronous <code>gen_server:call</code> pacing, GenStage demand, optional <code>max_heap_size</code> kill.</td></tr>
 <tr><td><strong>Go</strong></td><td>Unbuffered / fixed channel</td><td><code>ch &lt;- x</code> suspends the sender goroutine (cycles of waiting goroutines deadlock).</td></tr>
 <tr><td><strong>Rust / Tokio</strong></td><td>Explicit <code>mpsc::channel(n)</code></td><td><code>send().await</code> suspends; <code>try_send</code> returns an error to the caller.</td></tr>
 <tr><td><strong>Pony</strong></td><td>Unbounded</td><td>Automatic scheduler muting pauses senders feeding an overloaded actor.</td></tr>
@@ -209,7 +209,7 @@ $ echo $?
 </tbody></table></div>
 
 <h2 id="why-b-plus-e" data-doc-purpose="Read the reasoning behind the selected combination.">6. Why B + E works better together than either one alone</h2>
-<p>Pony muting alone can't slow down an external Hypertext Transfer Protocol (<code>HTTP</code>) flood arriving from outside the actor pool, while a ceiling alone would kill actors on harmless micro-bursts. Pairing them lets internal actors self-pace quietly while guaranteeing a runaway queue stops one actor—so it won't take down your whole server:</p>
+<p>Pony muting alone can't slow down an external Hypertext Transfer Protocol (HTTP) flood arriving from outside the actor pool, while a ceiling alone would kill actors on harmless micro-bursts. Pairing them lets internal actors self-pace quietly while guaranteeing a runaway queue stops one actor—so it won't take down your whole server:</p>
 
 <figure class="fig">
 <div class="dual-svg">
@@ -253,11 +253,11 @@ $ echo $?
 </figure>
 
 <h2 id="sleep-and-await-inside-an-actor" data-doc-purpose="Understand the essay’s distinction between sleeping and awaiting.">7. How do <code>sleep</code> and <code>await</code> keep turns non-reentrant?</h2>
-<p>Unlike Swift actors—where an <code>await</code> lets a second message mutate actor state mid-handler—Hey doesn't ever interleave two messages. <code>sleep ms</code> parks the actor's <code>64 KB</code> fiber (backed by <code>madvise(MADV_FREE)</code> and <code>F2</code> cross-worker <code>sleep_heap</code> stealing) without releasing its turn lock, and <code>await handles, timeout_ms, tag</code> ends the turn cleanly so readiness arrives later as a fresh <code>io_completion</code> message. Both <span class="badge b-works">works today</span> in <code>0.99.616a</code> (<a href="hey-reference-actors-and-failure-4.html#await">Reference 4 §4</a>).</p>
+<p>Unlike Swift actors—where an <code>await</code> lets a second message mutate actor state mid-handler—Hey never interleaves two messages. <code>sleep ms</code> parks the actor on a lightweight 64 KB fiber (releasing unused stack pages back to the OS and letting other workers pick up ready timers) without releasing its turn lock, while <code>await handles, timeout_ms, tag</code> ends the turn cleanly so readiness arrives later as a fresh <code>io_completion</code> message. Both <span class="badge b-works">works today</span> in 0.99.616a (<a href="hey-reference-actors-and-failure-4.html#await">Reference 4 §4</a>).</p>
 
 <h2 id="sources" data-doc-purpose="Inspect the source references and background reading for this page.">8. Sources &amp; active documentation</h2>
 <ul>
-<li><strong>Current reference &amp; scorecards:</strong> <a href="hey-reference-actors-and-failure-4.html#next">Reference 4: Actors and failure (§9)</a>, <a href="hey-actors-million-actors-2.html">Actors 2: How Hey runs a million actors</a>, and the <a href="../hey-bench-scorecard-0.99.616a.html"><code>0.99.616a</code> dual-host scorecard</a> (<a href="../hey-bench-scorecard.html">latest</a>).</li>
+<li><strong>Current reference &amp; scorecards:</strong> <a href="hey-reference-actors-and-failure-4.html#next">Reference 4: Actors and failure (§9)</a>, <a href="hey-actors-million-actors-2.html">Actors 2: How Hey runs a million actors</a>, and the <a href="../hey-bench-scorecard-0.99.616a.html">0.99.616a dual-host scorecard</a> (<a href="../hey-bench-scorecard.html">latest</a>).</li>
 <li><strong>Runtime references:</strong> <a href="https://tutorial.ponylang.io/runtime-basics/backpressure">Pony Backpressure</a>, <a href="https://ryhl.io/blog/actors-with-tokio/">Alice Ryhl: Actors with Tokio</a>, <a href="https://elixir-lang.org/blog/2016/07/14/announcing-genstage/">Elixir GenStage</a>, <a href="https://pekko.apache.org/docs/pekko/1.2/typed/mailboxes.html">Apache Pekko Mailboxes</a>, and <a href="https://forums.swift.org/t/se-0406-backpressure-support-for-asyncstream/66771">Swift SE-0406</a>.</li>
 </ul>
 

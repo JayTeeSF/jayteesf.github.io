@@ -11,7 +11,7 @@
 <meta name="article-index-rank" content="31">
 <meta name="article-index-desc" content="Hands-on distributed Hey walkthrough: compile two native nodes, run Remote.call over TCP and TLS, watch restarted incarnations refuse stale mail, and see how fenced horizontal Jobs and graceful drain work.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="description" content="Run Distributed Hey step by step on 0.99.613a: compile native binaries, exchange structured replies over TCP and TLS, test stale-incarnation rejection on restart, and inspect the Wire v2, lease-fenced Jobs, and graceful drain diagrams.">
+<meta name="description" content="Run Distributed Hey step by step: compile native binaries, exchange structured replies over TCP and TLS, test stale-incarnation rejection on restart, and inspect the Wire v2, lease-fenced Jobs, and graceful drain diagrams.">
 <meta name="article-desc" content="Build and run two compiled Hey nodes over TCP and TLS in under a minute, break a peer on purpose to watch stale-incarnation refusal, and trace how Wire v2, fenced Job leases, and node drain turn separate binaries into one cluster.">
 <meta name="article-index-title" content="Distributed Hey: one program, more machines">
 <title>Distributed Hey: one program, more machines</title>
@@ -88,17 +88,17 @@ footer{margin-top:2.8rem;padding-top:1rem;border-top:1px solid var(--line);color
 <body>
 <nav class="hey-docs-nav" aria-label="Hey documentation"><a href="hey-docs-index.html">← Hey docs index</a><span aria-hidden="true">·</span><a href="hey-guide-start-here-first-steps-1.html">Start here: First steps (Guide 1)</a></nav>
 <main>
-<p class="eyebrow"><a href="index.html">&larr; Articles</a> · Distributed Hey walkthrough · toolchain 0.99.613a</p>
+<p class="eyebrow"><a href="index.html">&larr; Articles</a> · Distributed Hey walkthrough</p>
 <h1>Distributed Hey: run one program across two machines—and see how the cluster fits together</h1>
 
-<p class="lede">Your web process receives a burst of uploads. One machine's Central Processing Unit (CPU) fills up while a Linux box under your desk sits idle. You'd like to bring that second machine online over Transport Layer Security (<code>TLS</code>), watch stale addresses fail safely when a node restarts, and see clearly what's running today in <code>0.99.613a</code> versus what's coming next. By the end of this walkthrough, you'll have compiled and run two talking Hey binaries yourself. (If you're looking for Application Programming Interface [API] tables, jump to <a href="hey-reference-distributed-and-clusters-6.html">Reference 6</a>.)</p>
+<p class="lede">Your web process receives a burst of uploads. One machine's Central Processing Unit (CPU) fills up while a Linux box under your desk sits idle. You'd like to bring that second machine online over Transport Layer Security (TLS), watch stale addresses fail safely when a node restarts, and see clearly what runs today versus what's coming next. By the end of this walkthrough, you'll have compiled and run two talking Hey binaries yourself. (If you're looking for API tables, jump to <a href="hey-reference-distributed-and-clusters-6.html">Reference 6</a>.)</p>
 
 <div class="summary"><strong>Status at a glance</strong>
-<span class="badge b-works">works today</span> Compile standalone binaries with <code>hey build</code>, connect over Transmission Control Protocol (<code>TCP</code>) or TLS, exchange immutable structured values via <code>Remote.send</code> and <code>Remote.call</code>, monitor peer crashes, refuse <code>stale_incarnation</code> frames after restarts, and replicate quorum logs via <code>hey_durable_log</code>.<br>
-<span class="badge b-decided">decided and coming</span> Wire Protocol v2 (32-bit Castagnoli Cyclic Redundancy Check [<code>CRC32C</code>] + multiplexed correlation ID [<code>corr_id</code>] channels), pooled <code>DistPeer</code> actors, mutual TLS (<code>mTLS</code>) seed join, lease-fenced horizontal <code>Jobs</code>, and graceful <code>Distributed.drain</code>.</div>
+<span class="badge b-works">works today</span> Compile standalone binaries with <code>hey build</code>, connect over Transmission Control Protocol (TCP) or TLS, frame Wire Protocol v2 messages (24-byte CRC32C-checksummed headers) and multiplex concurrent <code>Remote.call</code> requests via <code>DistPeer</code>, exchange immutable structured values via <code>Remote.send</code> and <code>Remote.call</code>, monitor peer crashes, refuse <code>stale_incarnation</code> frames after restarts, and replicate quorum logs via <code>hey_durable_log</code>.<br>
+<span class="badge b-decided">decided and coming</span> Zero-code-change horizontal scaling of ordinary <code>job Name … end</code> declarations across admitted mutual TLS (mTLS) clusters, location-transparent <code>ActorRef</code> proxies, rolling schema upgrades, and graceful <code>Distributed.drain</code>.</div>
 
 <h2 id="see-a-real-remote-call-in-about-a-minute" data-doc-purpose="Follow the original remote-call demonstration.">1. Can I run a real two-node call on my laptop in 60 seconds?</h2>
-<p>Don't take a diagram's word for it—build and run <code>01_ping_pong.hey</code> from the toolchain's <code>examples/distributed</code> folder right now. You'll compile one native binary, start Node B in the background listening on port <code>9311</code>, and run Node A to call it:</p>
+<p>Don't take a diagram's word for it—build and run <code>01_ping_pong.hey</code> from the toolchain's <code>examples/distributed</code> folder right now. You'll compile one native binary, start Node B in the background listening on port 9311, and run Node A to call it:</p>
 
 <p class="runlabel">Do this in one terminal · What you'll see</p>
 <pre class="out" data-example="runnable" data-setup="cp $TOOLCHAIN/examples/distributed/*.hey ."><code>$ hey build --allow dropped_result 01_ping_pong.hey -o ping_pong
@@ -193,7 +193,7 @@ B listening on 127.0.0.1:9312
 B handshake ok with peer=A app=pingpong
 B stats frames_recv=3 frames_sent=2</code></pre>
 
-<div class="note warn"><strong>Watch out: never ship fixture keys, and open fresh <code>connect_tls</code> sessions on reconnect.</strong><p>Issue real certificates matching your host's Domain Name System (DNS) name before running across a network. Also note that in <code>0.99.613a</code>, <code>DistTransport.reconnect</code> dials <code>'tcp'</code>—call <code>DistTransport.connect_tls</code> directly when re-establishing an encrypted link until supervised <code>DistPeer</code> TLS reconnects land (<span class="badge b-decided">decided and coming</span>).</p></div>
+<div class="note warn"><strong>Watch out: never ship fixture certificates across a real network.</strong><p>Issue real certificates matching your host's Domain Name System (DNS) name before running across a network. <code>DistTransport.reconnect</code> preserves your TLS peer settings automatically, and <code>DistPeer</code> multiplexes concurrent <code>Remote.call</code> requests over one connection (<span class="badge b-works">works today</span>).</p></div>
 
 <h2 id="move-node-b-to-another-computer" data-doc-purpose="Run the remote peer on another computer.">4. How do I move Node B onto a second machine?</h2>
 <p>Build <code>ping_pong</code> natively on each host for its Operating System (OS) and chip, or cross-compile with <code>hey build --target linux-x64</code> (<span class="badge b-partly">partly works</span> today: cross-OS final linking from macOS to Linux requires a Linux cross-linker/sysroot or building inside a Linux container, while bundled hermetic <code>lld</code> + staged runtime archives are <span class="badge b-decided">decided and coming</span>). Suppose Machine B sits at <code>192.168.1.20</code>:</p>
@@ -215,7 +215,7 @@ B stats frames_recv=3 frames_sent=2</code></pre>
 <p>You'll get the exact same handshake and <code>pong</code> reply, with Node B bound to <code>192.168.1.20:9101</code>. (On real certs, set <code>HEY_DIST_SNI</code> to Machine B's certificate hostname instead of <code>localhost</code>.)</p>
 
 <h2 id="distribution-matters-when-something-dies" data-doc-purpose="Understand the failure cases behind distribution.">5. What happens when Node B crashes and restarts on the same port?</h2>
-<p>Suppose Node B crashes, wipes its in-memory actor state, and boots right back up on port <code>9313</code>. What if Node A still holds an old <code>Remote.pid</code> from before the crash? Run <code>04_stale_incarnation.hey</code> to see:</p>
+<p>Suppose Node B crashes, wipes its in-memory actor state, and boots right back up on port 9313. What if Node A still holds an old <code>Remote.pid</code> from before the crash? Run <code>04_stale_incarnation.hey</code> to see:</p>
 
 <div class="puzzle"><strong>What would you predict?</strong> Node A sends a message stamped with an older incarnation ID first, then sends a call stamped with Node B's current incarnation. Does the first message sneak through because the Internet Protocol (IP) address and port match? No—it's rejected right at the door!</div>
 
@@ -305,15 +305,14 @@ B serve event=bye</code></pre>
 </figure>
 
 <h2 id="today-s-friction-and-the-piece-that-removes-it" data-doc-purpose="Read the coordination gap identified by the essay.">7. What still feels manual today—and what removes that friction?</h2>
-<p>When you run the demos in <code>examples/distributed</code> today, you'll spot five manual seams. Every one of them maps to a concrete <span class="badge b-decided">decided and coming</span> subsystem:</p>
+<p>The minimal demos in <code>examples/distributed</code> wire sockets directly so you can see every step on screen. While Wire Protocol v2 framing (CRC32C checksums + 64-bit <code>corr_id</code>) and multiplexed <code>DistPeer</code> links already ship today, four cluster ergonomics remain <span class="badge b-decided">decided and coming</span>:</p>
 
 <div class="scroll"><table>
-<thead><tr><th>Manual seam in <code>0.99.613a</code></th><th>What removes it next (<span class="badge b-decided">decided and coming</span>)</th></tr></thead><tbody>
-<tr><td><strong>Hand-wired sockets &amp; single-caller <code>Remote.call</code></strong></td><td><code>Distributed.start({seeds, tls, compat})</code> spawns supervised <code>DistListener</code> and <code>DistPeer</code> actors that multiplex concurrent calls by <code>corr_id</code> and verify <code>CRC32C</code> frame checksums.</td></tr>
+<thead><tr><th>Manual seam in single-link demos</th><th>What removes it next (<span class="badge b-decided">decided and coming</span>)</th></tr></thead><tbody>
 <tr><td><strong>Manual <code>Remote.pid(node, 'inbox')</code> construction</strong></td><td>Location-transparent <code>ActorRef</code> proxies so <code>send actor_ref, msg</code>, <code>Actor.monitor</code>, <code>Actor.link</code>, and <code>Distributed.whereis('coordinator')</code> work unchanged across machines.</td></tr>
 <tr><td><strong>Single-machine <code>job Name … end</code> queues</strong></td><td>64-shard horizontal <code>Jobs</code> claiming batches across all admitted nodes advertising that worker, guarded by 15 s attempt leases and monotonic <code>fencing_epoch</code> tokens.</td></tr>
-<tr><td><strong>Exact build-hash lock during deploys</strong></td><td>Rolling-upgrade handshake (<code>min_schema .. schema</code>) plus graceful <code>Distributed.drain(15_000)</code> on <code>SIGTERM</code> so you can deploy <code>N+1</code> one machine at a time with zero dropped jobs.</td></tr>
-<tr><td><strong>Ad-hoc per-demo log lines</strong></td><td><code>Distributed.observe()</code> returning one canonical three-plane record: <code>{control, work, observe}</code> (<code>L-ACT-09</code>).</td></tr>
+<tr><td><strong>Exact build-hash lock during deploys</strong></td><td>Rolling-upgrade handshake (<code>min_schema .. schema</code>) plus graceful <code>Distributed.drain(15_000)</code> on SIGTERM so you can deploy N+1 one machine at a time with zero dropped jobs.</td></tr>
+<tr><td><strong>Ad-hoc per-demo log lines</strong></td><td><code>Distributed.observe()</code> returning one canonical three-plane record: <code>{control, work, observe}</code>.</td></tr>
 </tbody></table></div>
 
 <figure class="fig">
@@ -357,7 +356,7 @@ B serve event=bye</code></pre>
 </ul>
 
 <footer>
-  Distributed Hey walkthrough · every runnable terminal session above compiles to native machine code via <code>hey build</code> and is verified against <code>0.99.613a</code>. Read <a href="hey-reference-distributed-and-clusters-6.html">Reference 6: Distributed Hey and clusters</a> next.
+  Distributed Hey walkthrough · every runnable terminal session above compiles to native machine code via <code>hey build</code>. Read <a href="hey-reference-distributed-and-clusters-6.html">Reference 6: Distributed Hey and clusters</a> next.
   <p class="site-copyright" style="margin-top:0.75rem;font-size:0.85rem;opacity:0.78">© 2014–2027 JayTeeSF. All rights reserved.</p>
 </footer>
 </main>

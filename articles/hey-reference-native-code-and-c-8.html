@@ -122,14 +122,14 @@ sup>a[href^="#n"]{text-decoration:none;font-size:.75em;padding:0 .1em}
 <a href="hey-reference-performance-10.html">Reference 10: Performance</a>
 </nav>
 
-<p class="lede">You need SQLite, PostgreSQL's <code>libpq</code>, or a 20-line C routine inside your Hey app—and you don't want your C glue breaking the next time Hey upgrades its internal string layout, or freezing an actor thread while waiting on disk. Hey solves both through <strong>native packages</strong>. Today you wrap C with <code>hey.native.json</code> and call it safely via <code>Native.open</code> and <code>Native.call</code>; next up, Native Application Binary Interface (<code>ABI</code>) v2 turns that same manifest into a direct <code>40–90</code>-instruction C call.</p>
+<p class="lede">You need SQLite, PostgreSQL's <code>libpq</code>, or a 20-line C routine inside your Hey app—and you don't want your C glue breaking the next time Hey upgrades its internal string layout, or freezing an actor thread while waiting on disk. Hey solves both through <strong>native packages</strong>. Today you wrap C with <code>hey.native.json</code> and call it safely via <code>Native.open</code> and <code>Native.call</code>; next up, Native Application Binary Interface (ABI) v2 turns that same manifest into a direct 40–90-instruction C call.</p>
 
 <div class="summary"><strong>At a glance — today vs Native ABI v2</strong>
 Today (<span class="badge b-works">Works today</span> on Unix): list your C functions, types, ownership, and <code>blocking</code> flags in <code>hey.native.json</code>, run <code>hey native</code> to generate a C shim and lockfile, compile a shared library, and call it through <code>Native.open</code> and <code>Native.call</code> (or <code>Native.call_blocking</code> from a worker/Job). External C never sees Hey's internal <code>HeyValue</code> struct. Today's dynamic bridge costs ~5,400 instructions per call (~100 of them in C). Ruled next (<span class="badge b-decided">Decided, coming</span>): <strong>Native ABI v2</strong> (<code>import 'native:pkg'</code>)—statically bound C calls at ~40 to 90 instructions, iOS static archive linking, and compile-time refusal of <code>blocking: true</code> calls inside actors and web handlers.</div>
 
-<p class="aside"><strong>How 0.99.615a separates internal OS PAL from external C:</strong> Hey's own <code>stdlib/*.hey</code> modules talk to the 16-unit C11 runtime and Operating System Platform Abstraction Layer (<code>OS PAL</code>, <code>runtime/hey_runtime_bundle.c</code>) through compiler-only <code>ExternDef</code> bindings carrying unboxed <code>i64</code>/<code>double</code> registers and 16-byte German <code>HeyStr</code> values—including <code>0.99.615a</code>'s cross-platform TLS seam (<code>HEY_RUNTIME_PLATFORM_TLS</code>, letting Apple <code>Network.framework</code> back TLS natively on iOS/tvOS with zero prohibited APIs, OpenSSL on macOS/Linux, and platform-native TLS plug into Android/Windows/embedded). External C packages never touch those compiler internals—they include only <code>hey_native_abi.h</code>. Native ABI v2 gives external packages the same direct register speed without sacrificing ABI stability (<a href="hey-reference-values-memory-and-strings-9.html#string-update">Values, memory and Strings</a>).</p>
+<p class="aside"><strong>How 0.99.616a separates the internal runtime from external C:</strong> Hey's own <code>stdlib/*.hey</code> modules talk to the C11 platform runtime through private compiler-only bindings carrying unboxed <code>i64</code>/<code>double</code> registers and 16-byte strings—including native Apple Network framework and CommonCrypto TLS on desktop macOS, iOS, and Apple TV (zero OpenSSL required), OpenSSL 3 on Linux, and a pluggable platform TLS seam on Android, Windows, and embedded targets.<sup><a href="#n4">4</a></sup> External C packages never touch those compiler internals—they include only <code>hey_native_abi.h</code>. Native ABI v2 gives external packages the same direct register speed without sacrificing ABI stability (<a href="hey-reference-values-memory-and-strings-9.html#string-update">Values, memory and Strings</a>).</p>
 
-<p class="legend">Badges: <span class="badge b-works">Works today</span> compiled and run by the documentation test on 0.99.615a. <span class="badge b-decided">Decided, coming</span> ruled, not in a released build yet. <span class="badge b-proposed">Proposed</span> not ruled.</p>
+<p class="legend">Badges: <span class="badge b-works">Works today</span> compiled and run by the documentation test on 0.99.616a. <span class="badge b-decided">Decided, coming</span> ruled, not in a released build yet. <span class="badge b-proposed">Proposed</span> not ruled.</p>
 
 <nav class="toc" aria-label="Contents"><ol>
 <li><a href="#why">Why external C never touches <code>HeyValue</code></a></li>
@@ -143,8 +143,8 @@ Today (<span class="badge b-works">Works today</span> on Unix): list your C func
 </ol></nav>
 
 <h2 id="why" data-doc-purpose="Understand the purpose and ownership boundary of native packages.">1. Why can't external C touch <code>HeyValue</code>? The ABI wall</h2>
-<p>In <code>0.99.613a</code>, Hey's dynamic <code>HeyValue</code> embeds a 16-byte inline/heap <code>HeyStr</code> (whereas release 605a stored strings behind a pointer), Perceus Reference Counting (<code>RC</code>) and Thread-Local Storage (<code>TLS</code>) bump arenas evolve across releases, and specialized workers skip <code>HeyValue</code> altogether in favor of raw <code>i64</code> and <code>double</code> registers. If C extensions reached inside <code>HeyValue</code>, every compiler optimization would break every native package—the exact C-extension trap that held CPython and Matz's Ruby Interpreter (<code>MRI</code>, CRuby) back for years.</p>
-<p><strong>One hard rule prevents that: package-facing C headers never receive <code>HeyValue</code>.</strong> External native packages cross only the <code>hey_native_abi.h</code> Foreign Function Interface (<code>FFI</code>) wall and exchange plain C scalars (<code>bool</code>, fixed-width integers, <code>double</code>), borrowed 8-bit Unicode Transformation Format (<code>UTF-8</code>) <code>(data, length)</code> views, borrowed or owned byte slices, nullable flags, and opaque integer handles. A toolchain gate fails the build if <code>hey_native_abi.h</code> ever mentions <code>HeyValue</code>. <span class="badge b-works">Works today</span></p>
+<p>Hey's dynamic <code>HeyValue</code> embeds a 16-byte inline/heap <code>HeyStr</code> (whereas older releases stored strings behind a pointer), Perceus Reference Counting (RC) and Thread-Local Storage (TLS) bump arenas evolve across releases, and specialized workers skip <code>HeyValue</code> altogether in favor of raw <code>i64</code> and <code>double</code> registers. If C extensions reached inside <code>HeyValue</code>, every compiler optimization would break every native package—the exact C-extension trap that held CPython and Matz's Ruby Interpreter (MRI, CRuby) back for years.</p>
+<p><strong>One hard rule prevents that: package-facing C headers never receive <code>HeyValue</code>.</strong> External native packages cross only the <code>hey_native_abi.h</code> Foreign Function Interface (FFI) wall and exchange plain C scalars (<code>bool</code>, fixed-width integers, <code>double</code>), borrowed 8-bit Unicode Transformation Format (UTF-8) <code>(data, length)</code> views, borrowed or owned byte slices, nullable flags, and opaque integer handles. A toolchain gate fails the build if <code>hey_native_abi.h</code> ever mentions <code>HeyValue</code>. <span class="badge b-works">Works today</span></p>
 <figure class="fig" aria-labelledby="wall-cap">
 <svg viewBox="0 0 320 320" role="img" aria-labelledby="wall-svg-t wall-svg-d">
 <title id="wall-svg-t">The hey_native_abi.h boundary keeping Hey's evolving HeyValue and Perceus RC internals isolated from external C libraries</title>
@@ -219,7 +219,7 @@ int64_t native_math_scale_i64(int64_t value, int64_t factor) { return value * fa
     }
   ]
 }</code></pre>
-<p>Next, generate the shim with <code>hey native</code>. The <em>descriptor symbol</em> is one exported C table listing the package's functions and types so Hey can validate it once when opening the library. <code>hey native</code> writes the versioned header, deterministic C wrapper, and 256-bit Secure Hash Algorithm (<code>SHA-256</code>) lockfile<sup><a href="#n1">1</a></sup>:</p>
+<p>Next, generate the shim with <code>hey native</code>. The <em>descriptor symbol</em> is one exported C table listing the package's functions and types so Hey can validate it once when opening the library. <code>hey native</code> writes the versioned header, deterministic C wrapper, and SHA-256 lockfile<sup><a href="#n1">1</a></sup>:</p>
 <p class="runlabel">Run it (exact command and output)</p><pre data-example="runnable" class="out"><code>$ hey native --manifest hey.native.json --out generated --target host &amp;&amp; ls generated
 native_package=native_math
 native_abi_version=2
@@ -280,7 +280,7 @@ true
 native_handle_closed
 $ echo $?
 0</code></pre>
-<div class="callout see"><span class="ctag">What you'll see</span><p>Reading the nine output lines in order: the library opens (<code>true</code>), reports package <code>native_math</code>, ABI version <code>2</code>, and <code>2</code> exported functions; <code>add_i64(20, 22)</code> returns <code>42</code>; calling blocking <code>scale_i64</code> via <code>Native.call</code> is refused with <code>native_call_blocking</code>; running <code>call_blocking</code> inside the <code>Scales</code> Job returns <code>42</code>; <code>Native.close</code> succeeds (<code>true</code>); and any call after close fails cleanly with <code>native_handle_closed</code>.</p></div>
+<div class="callout see"><span class="ctag">What you'll see</span><p>Reading the nine output lines in order: the library opens (<code>true</code>), reports package <code>native_math</code>, ABI version 2, and 2 exported functions; <code>add_i64(20, 22)</code> returns 42; calling blocking <code>scale_i64</code> via <code>Native.call</code> is refused with <code>native_call_blocking</code>; running <code>call_blocking</code> inside the <code>Scales</code> Job returns 42; <code>Native.close</code> succeeds (<code>true</code>); and any call after close fails cleanly with <code>native_handle_closed</code>.</p></div>
 
 <div class="scroll"><table>
 <thead><tr><th>Call</th><th>What it does</th></tr></thead><tbody>
@@ -290,7 +290,7 @@ $ echo $?
 <tr><td><code>Native.call_blocking(handle, name, args)</code></td><td>Same dynamic bridge, explicitly permitting <code>blocking: true</code> functions inside workers, Jobs, or <code>program</code>.</td></tr>
 <tr><td><code>Native.close(handle)</code></td><td>Revokes the handle first, waits for in-flight calls to finish, then unloads. Any later call returns <code>native_handle_closed</code>—it won't use-after-free.</td></tr>
 </tbody></table></div>
-<div class="callout watch"><span class="ctag">Watch out · Where may blocking C calls run?</span><p>Run blocking C calls only inside a <code>Job</code>, a <code>worker</code>, or the top-level <code>program</code> block—never inside an <code>actor</code> handler or a <code>Web.serve</code> route, where blocking a shared <code>M:N</code> (many green actors scheduled onto <code>N</code> OS worker threads) scheduler thread starves every other actor on that core. Enforcing that refusal at compile time (ledger row <code>L-ACT-37</code>) is <span class="badge b-decided">Decided, coming</span>; until it lands, keep <code>call_blocking</code> inside a Job or worker yourself.</p></div>
+<div class="callout watch"><span class="ctag">Watch out · Where may blocking C calls run?</span><p>Run blocking C calls only inside a <code>Job</code>, a <code>worker</code>, or the top-level <code>program</code> block—never inside an <code>actor</code> handler or a <code>Web.serve</code> route, where blocking a shared M:N (many green actors scheduled onto N OS worker threads) scheduler thread starves every other actor on that core. Enforcing that refusal at compile time is <span class="badge b-decided">Decided, coming</span>; until it lands, keep <code>call_blocking</code> inside a Job or worker yourself.</p></div>
 <p class="runlabel">blocking_in_program.hey</p><pre data-example="runnable" data-file="blocking_in_program.hey"><code>import &#39;stdlib:Native&#39;
 
 program
@@ -306,7 +306,7 @@ $ echo $?
 <p>If a C function isn't marked <code>thread_safe: true</code>, Hey serializes calls to it per opened extension. Remember too: wrapping a C handle inside an immutable Hey record doesn't make the underlying C struct immutable or thread-safe! Give each stateful C handle (like an open SQLite connection) a single owner—typically one actor delegating to a 1-worker partitioned Job.</p>
 
 <h2 id="cost" data-doc-purpose="Understand the dated per-call cost discussion.">3. Why does <code>Native.call</code> cost ~5,400 instructions—and how do you measure it?</h2>
-<p>Today's dynamic <code>Native.call</code> runs seven runtime steps on every call, whereas Native ABI v2 emits one direct Low Level Virtual Machine (<code>LLVM</code>) call to a flat C wrapper:</p>
+<p>Today's dynamic <code>Native.call</code> runs seven runtime steps on every call, whereas Native ABI v2 emits one direct LLVM call to a flat C wrapper:</p>
 <figure class="fig" aria-labelledby="f1-cap">
 <svg viewBox="0 0 320 442" role="img" aria-labelledby="f1t f1d">
 <title id="f1t">Seven-step dynamic Native.call overhead (~5,400 instructions, works today) compared with Native ABI v2's one-step direct C call (40 to 90 instructions, decided and coming)</title>
@@ -389,7 +389,7 @@ $ echo $?
 
 
 <h2 id="v2" data-doc-purpose="Read the proposed direct typed native ABI.">4. How Native ABI v2 drops a C call to 40–90 instructions</h2>
-<p><span class="badge b-decided">Decided, coming</span><sup><a href="#n3">3</a></sup> With Native ABI v2, you import a native package directly as a module, Hey's Mid-Level Intermediate Representation (<code>MIR</code>) verifies types and borrows against the lockfile at compile time, and you call its C functions just like ordinary Hey functions—no <code>Native.open</code> string symbol, no <code>[args]</code> array, and no heap <code>Result</code> unless the manifest declares <code>failure: result</code>:</p>
+<p><span class="badge b-decided">Decided, coming</span><sup><a href="#n3">3</a></sup> With Native ABI v2, you import a native package directly as a module, Hey's Mid-Level Intermediate Representation (MIR) verifies types and borrows against the lockfile at compile time, and you call its C functions just like ordinary Hey functions—no <code>Native.open</code> string symbol, no <code>[args]</code> array, and no heap <code>Result</code> unless the manifest declares <code>failure: result</code>:</p>
 <pre data-example="fragment" data-needs="a native package installed in the project"><code>import 'native:hey_sqlite3'
 
 let changed = Sqlite3Raw.changes(db)</code></pre>
@@ -464,7 +464,7 @@ and 4n calls and take the difference, so start-up cost cancels out).</td><td><sp
 <div class="scroll"><table>
 <thead><tr><th>Family</th><th>Packages</th></tr></thead><tbody>
 <tr><td>Databases</td><td><code>hey_sqlite3</code>, <code>hey_postgres</code>, <code>hey_mysql</code>, <code>hey_duckdb</code></td></tr>
-<tr><td>Input/Output (<code>I/O</code>) readiness</td><td><code>hey_epoll</code>, <code>hey_kqueue</code>, <code>hey_io_uring</code>, <code>hey_iocp</code> (including <code>HeyNativeBytesView</code> binary <code>data_bytes</code> / <code>send_bytes</code> calls for <code>hey_poller</code>)</td></tr>
+<tr><td>Input/Output (I/O) readiness</td><td><code>hey_epoll</code>, <code>hey_kqueue</code>, <code>hey_io_uring</code>, <code>hey_iocp</code> (including <code>HeyNativeBytesView</code> binary <code>data_bytes</code> / <code>send_bytes</code> calls for <code>hey_poller</code>)</td></tr>
 <tr><td>Storage and durability</td><td><code>hey_durable_log</code>, <code>hey_s3</code></td></tr>
 <tr><td>Data and compression</td><td><code>hey_zstd</code>, <code>hey_roaring</code>, <code>hey_toml</code>, <code>hey_tsv</code></td></tr>
 <tr><td>Security</td><td><code>hey_scrypt</code>, <code>hey_jose</code></td></tr>
@@ -473,14 +473,14 @@ and 4n calls and take the difference, so start-up cost cancels out).</td><td><sp
 
 <h2 id="limits" data-doc-purpose="Check constraints before relying on native integration.">7. Where C can still bite you: uninterruptible calls, iOS, and Windows</h2>
 <ul>
-<li><strong>Once C starts running on a thread, Hey can't preempt it mid-instruction.</strong> <span class="badge b-works">Works today</span> (a hardware and C ABI reality shared by Erlang's dirty Native Implemented Functions (<code>NIFs</code>), Go's <code>cgo</code>, and Wasmtime host calls). If a C function wedges forever, it holds that worker thread until it returns—so always pass explicit deadlines inside C (SQLite's busy timeout, socket read/write timeouts).</li>
-<li><strong>iOS blocks <code>dlopen</code> on third-party libraries at run time,</strong> so <code>Native.open</code> doesn't work on iOS devices today; Native ABI v2 solves that cleanly by linking static <code>.a</code> archives straight into your app binary. (For built-in Transport Layer Security, <code>0.99.615a</code>'s <code>HEY_RUNTIME_PLATFORM_TLS</code> runtime seam already backs iOS and tvOS natively with Apple <code>Network.framework</code>—zero OpenSSL dylibs and zero prohibited APIs—while keeping Android, Windows, and embedded targets pluggable.)</li>
+<li><strong>Once C starts running on a thread, Hey can't preempt it mid-instruction.</strong> <span class="badge b-works">Works today</span> (a hardware and C ABI reality shared by Erlang's dirty Native Implemented Functions (NIFs), Go's <code>cgo</code>, and Wasmtime host calls). If a C function wedges forever, it holds that worker thread until it returns—so always pass explicit deadlines inside C (SQLite's busy timeout, socket read/write timeouts).</li>
+<li><strong>iOS blocks <code>dlopen</code> on third-party libraries at run time,</strong> so <code>Native.open</code> doesn't work on iOS devices today; Native ABI v2 solves that cleanly by linking static <code>.a</code> archives straight into your app binary. (For built-in TLS, desktop macOS, iOS, and Apple TV already use Apple's native Network framework and CommonCrypto with zero OpenSSL dylibs and zero prohibited APIs, while Android, Windows, and embedded targets plug in cleanly through the platform TLS seam.<sup><a href="#n4">4</a></sup>)</li>
 <li><strong>Windows dynamic loading, static registration, thread-affinity rules, and browser targets</strong> are tracked separately alongside the platform matrix in <a href="hey-reference-commands-and-platforms-11.html">Reference 11: Commands and platforms</a>.</li>
 </ul>
 
 <h2 id="sources" data-doc-purpose="Inspect the source references and background reading for this page.">Sources</h2>
 <ul>
-<li>Every <em>Works today</em> sample on this page is run by the documentation test on <code>0.99.615a</code>.</li>
+<li>Every <em>Works today</em> sample on this page is run by the documentation test on 0.99.616a.</li>
 
 </ul>
 <h2 id="read-next" data-doc-purpose="Choose a related guide or reference to read next.">Read next</h2>
@@ -495,6 +495,7 @@ and 4n calls and take the difference, so start-up cost cancels out).</td><td><sp
 <li id="n1">Native declaration facts are verified against lock files: e8bc74.</li>
 <li id="n2"><code>Native.call</code> and <code>Native.call_blocking</code> carry declared typed native calling conventions: f7e9f5.</li>
 <li id="n3">Statically bound native calls through a <code>native:</code> import, manifest version 2: 14ca44, bbea2b; ledger rows L-IMP-30 to L-IMP-33 and L-ACT-37.</li>
+<li id="n4">Internal runtime boundary (0.99.616a): <code>stdlib/*.hey</code> binds to the C11 OS PAL (<code>runtime/hey_runtime_bundle.c</code> and modular 7-member <code>libhey_rt.a</code>) through compiler-only <code>ExternDef</code> declarations, with Apple <code>Network.framework</code> + <code>CommonCrypto</code> on desktop macOS/iOS/tvOS (via Mach-O <code>LC_LINKER_OPTION</code>) and the <code>HEY_RUNTIME_PLATFORM_TLS</code> seam on Android/Windows/embedded.</li>
 </ol>
 </section>
 <p class="site-copyright" role="contentinfo" style="margin:2.5rem 0 0;padding-top:0.85rem;border-top:1px solid rgba(128,128,128,0.28);font-size:0.85rem;opacity:0.78">© 2014–2027 JayTeeSF. All rights reserved.</p>

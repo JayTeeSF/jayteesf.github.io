@@ -12,7 +12,7 @@
 <meta name="article-index-rank" content="02">
 <meta name="article-index-desc" content="Dump Hey AST, Tree HIR, verified SSA-MIR, and LLVM IR with hey phase, trace 64-bit integer range promotion, and inspect module import resolution.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="description" content="Inspect real Hey compiler output stage by stage: run hey phase to dump admitted AST, Tree HIR, verified SSA-MIR, and LLVM IR, trace exact integer range promotion across overflow, and compare historical bring-up captures with 0.99.613a.">
+<meta name="description" content="Inspect real Hey compiler output stage by stage: run hey phase to dump admitted AST, Tree HIR, verified SSA-MIR, and LLVM IR, trace exact integer range promotion across overflow, and compare historical bring-up captures with the live pipeline.">
 <title>What the captured Hey compiler output says</title>
 <style>
 :root{
@@ -93,12 +93,12 @@ footer{border-top:1px solid var(--line);margin-top:2.8rem;padding-top:.9rem;colo
 <main class="wrap">
 <p class="eyebrow"><a href="index.html">← Articles</a> · Compiler 2 of 6 · Stage output walkthrough</p>
 <h1>What the captured Hey compiler output says</h1>
-<p><strong>Stages 1–8 zero-cruft Pure Intermediate Representation (<code>IR</code>) in <code>0.99.613a</code>:</strong> <span class="tag good">works today</span> · Captured JavaScript Object Notation (<code>JSON</code>) snapshots included</p>
-<p class="lede">You've read the pipeline overview in <a href="hey-compiler-from-source-to-native-1.html">Compiler 1</a>, and now you want proof: what do the compiler's data structures look like on a real file? How do you check whether an integer stayed in a 64-bit register or promoted to <code>BigInt</code>, and what happens when you delete the source file after lowering to Mid-Level Intermediate Representation (<code>MIR</code>)? Let's run it right now.</p>
+<p><strong>Stages 1–8 zero-cruft Pure Intermediate Representation (IR):</strong> <span class="tag good">works today</span> · Captured JavaScript Object Notation (JSON) snapshots included</p>
+<p class="lede">You've read the pipeline overview in <a href="hey-compiler-from-source-to-native-1.html">Compiler 1</a>, and now you want proof: what do the compiler's data structures look like on a real file? How do you check whether an integer stayed in a 64-bit register or promoted to <code>BigInt</code>, and what happens when you delete the source file after lowering to Mid-Level Intermediate Representation (MIR)? Let's run it right now.</p>
 
 <section id="stages" aria-labelledby="stages-h">
 <h2 id="stages-h" data-doc-purpose="Dump AST, HIR, SSA-MIR, and LLVM IR stage by stage with hey phase.">Try it first: step through all four artifact phases and run straight from MIR</h2>
-<p>Write a six-line program and walk it through all four serialized compiler boundaries — resolved Core Abstract Syntax Tree (<code>AST</code> via <code>hey phase admit</code>), High-Level Intermediate Representation (<code>HIR</code>), Static Single Assignment (<code>SSA</code>) <code>MIR</code>, and Low-Level Virtual Machine backend (<code>LLVM</code>) IR — then delete <code>chain.hey</code> and run the program straight from <code>chain.mir</code>:</p>
+<p>Write a six-line program and walk it through all four serialized compiler boundaries — resolved Core Abstract Syntax Tree (AST via <code>hey phase admit</code>), High-Level Intermediate Representation (HIR), Static Single Assignment (SSA) MIR, and LLVM IR — then delete <code>chain.hey</code> and run the program straight from <code>chain.mir</code>:</p>
 <pre data-example="runnable" data-file="chain.hey"><code>fn compute(a, b)
   let prod = a * b
   return prod + a
@@ -115,7 +115,7 @@ $ rm chain.hey
 $ hey phase run chain.mir
 8</code></pre>
 <div class="note good">
-<p><strong>What you'll see:</strong> Even with <code>chain.hey</code> deleted from disk, <code>hey phase run chain.mir</code> verifies the <code>MIR</code> graph in <code>HeyMirVerify.hey</code>, lowers it through <code>HeyMirLlvm.hey</code>, compiles a native binary, and prints <code>8</code>. Nothing downstream ever re-reads your source text — that's how you know <code>chain.mir</code> is self-contained!</p>
+<p><strong>What you'll see:</strong> Even with <code>chain.hey</code> deleted from disk, <code>hey phase run chain.mir</code> verifies the MIR graph in <code>HeyMirVerify.hey</code>, lowers it through <code>HeyMirLlvm.hey</code>, compiles a native binary, and prints <code>8</code>. Nothing downstream ever re-reads your source text — that's how you know <code>chain.mir</code> is self-contained!</p>
 </div>
 
 <figure class="fig">
@@ -153,7 +153,7 @@ $ hey phase run chain.mir
 <figcaption>Every phase checks the previous artifact's format, producer version, and source digest before running (<a href="hey-reference-commands-and-platforms-11.html#phases">Commands Reference</a>).</figcaption>
 </figure>
 
-<p>Inside <code>hey build</code> and <code>hey FILE.hey</code>, you don't pay to write JSON files between passes — those stages pass in-memory Hey records and <code>HeyIr.hey</code> Static Single Assignment (<code>SSA</code>) graphs straight down <code>tools/hey_selfc_pipeline.hey</code> (<a href="hey-compiler-from-source-to-native-1.html#chain">Compiler 1 §1</a>):</p>
+<p>Inside <code>hey build</code> and <code>hey FILE.hey</code>, you don't pay to write JSON files between passes — those stages pass in-memory Hey records and <code>HeyIr.hey</code> SSA graphs straight down <code>tools/hey_selfc_pipeline.hey</code> (<a href="hey-compiler-from-source-to-native-1.html#chain">Compiler 1 §1</a>):</p>
 <ol class="flow" aria-label="Eight-stage compiler path">
   <li><b>1–2 · AST &amp; Core</b><code>HeySyntaxTree</code> + <code>HeyNames</code> <code>(unit_id, node_id)</code></li>
   <li><b>3 · Tree HIR</b><code>HeyHir</code> + <code>HeyHirInference</code> (<code>#TypeTuple</code>)</li>
@@ -161,19 +161,19 @@ $ hey phase run chain.mir
   <li><b>5–7 · Physical &amp; Lifetimes</b>Workers, <code>HeyStr</code>, borrows, Perceus &amp; arenas</li>
   <li><b>8 · Verify &amp; LLVM</b><code>HeyMirVerify -&gt; HeyMirLlvm</code> (native codegen)</li>
 </ol>
-<p class="note"><strong>How to read the downloadable JSON captures below:</strong> During the stage-by-stage bring-up<sup><a href="#n2">2</a>, <a href="#n4">4</a></sup>, we saved serialized JSON snapshots of each boundary (19/19 HIR cases, 19/19 sealed-block SSA-MIR cases with <code>block_scopes</code> checks, 19/19 source range-fact cases, 18/18 synthetic graph cases, and 24/24 scalar physical-planning cases) so you can click open the raw JSON in your browser without running a build. Where those early snapshots stopped before cross-module HIR projection or LLVM codegen, <code>0.99.613a</code> doesn't stop — it runs the complete zero-cruft Pure-IR chain end to end<sup><a href="#n1">1</a></sup>.</p>
+<p class="note"><strong>How to read the downloadable JSON captures below:</strong> During the stage-by-stage bring-up<sup><a href="#n2">2</a>, <a href="#n4">4</a></sup>, we saved serialized JSON snapshots of each boundary (19/19 HIR cases, 19/19 sealed-block SSA-MIR cases with <code>block_scopes</code> checks, 19/19 source range-fact cases, 18/18 synthetic graph cases, and 24/24 scalar physical-planning cases) so you can click open the raw JSON in your browser without running a build. Where those early snapshots stopped before cross-module HIR projection or LLVM codegen, the live compiler doesn't stop — it runs the complete zero-cruft Pure-IR chain end to end<sup><a href="#n1">1</a></sup>.</p>
 </section>
 
 <section id="imports" aria-labelledby="imports-h">
-<h2 id="imports-h" data-doc-purpose="See how all 13 cross-file module import and refusal cases resolve in 0.99.613a.">How do two-file module imports travel from AST to native workers?</h2>
-<p>It's easy during compiler bring-up to mistake "the parser accepted <code>import './bank.hey'</code>" for "imports work." Before cross-file High-Level Intermediate Representation (<code>HIR</code>) projection was wired, our 13-case two-file audit caught every place naive import handling broke — and showed why syntax checks alone aren't enough. In <code>0.99.613a</code> (<span class="tag good">works today</span>), all 13 positive and refusal cases pass end-to-end<sup><a href="#n1">1</a></sup>.</p>
+<h2 id="imports-h" data-doc-purpose="See how all 13 cross-file module import and refusal cases resolve today.">How do two-file module imports travel from AST to native workers?</h2>
+<p>It's easy during compiler bring-up to mistake "the parser accepted <code>import './bank.hey'</code>" for "imports work." Before cross-file HIR projection was wired, our 13-case two-file audit caught every place naive import handling broke — and showed why syntax checks alone aren't enough. Today (<span class="tag good">works today</span>), all 13 positive and refusal cases pass end-to-end<sup><a href="#n1">1</a></sup>.</p>
 
 <figure class="fig">
 <svg viewBox="0 0 320 368" role="img" aria-labelledby="impt imd">
-  <title id="impt">How all 13 two-file module import and refusal cases pass in 0.99.613a</title>
-  <desc id="imd">Four vertical stages (works today in 0.99.613a): 1 Parse both files into lossless Surface ASTs; 2 resolve-source in HeyNames solves namespace, explicit selector, alias, wildcard, and facade exposes * over module Strongly Connected Components (SCCs) while refusing all 7 illegal visibility/rename cases; 3 emit-hir + lower-mir project imported provider (unit_id, node_id) definitions across units; 4 HeyMirPhysical + HeyMirLlvm emit linkonce_odr workers across files.</desc>
+  <title id="impt">How all 13 two-file module import and refusal cases pass today</title>
+  <desc id="imd">Four vertical stages (works today): 1 Parse both files into lossless Surface ASTs; 2 resolve-source in HeyNames solves namespace, explicit selector, alias, wildcard, and facade exposes * over module Strongly Connected Components (SCCs) while refusing all 7 illegal visibility/rename cases; 3 emit-hir + lower-mir project imported provider (unit_id, node_id) definitions across units; 4 HeyMirPhysical + HeyMirLlvm emit linkonce_odr workers across files.</desc>
   <rect class="box" x="6" y="6" width="308" height="356" rx="10"/>
-  <text x="16" y="28" font-weight="700">13 / 13 Import Cases in 0.99.613a</text>
+  <text x="16" y="28" font-weight="700">13 / 13 Import Cases</text>
   <rect class="ok" x="196" y="12" width="106" height="22" rx="11"/>
   <text x="249" y="27" text-anchor="middle" font-size="12.5" font-weight="700" style="fill:var(--good)">works today</text>
 
@@ -203,7 +203,7 @@ $ hey phase run chain.mir
   <text class="small" x="26" y="327">Bank.visible() inlines to i64 7</text>
   <text class="small" x="26" y="343">across files with 0 HeyValue boxes</text>
 </svg>
-<figcaption>All 6 legal import forms compile to native code and all 7 illegal visibility/rename forms fail cleanly at <code>resolve-source</code> in <code>0.99.613a</code> (<span class="tag good">works today</span>).</figcaption>
+<figcaption>All 6 legal import forms compile to native code and all 7 illegal visibility/rename forms fail cleanly at <code>resolve-source</code> (<span class="tag good">works today</span>).</figcaption>
 </figure>
 
 <details><summary>Open the captured two-file AST: importing consumer (<code>import-consumer.hey</code>)</summary>
@@ -261,30 +261,30 @@ $ hey phase run chain.mir
 </details>
 
 <table>
-  <caption>How the pre-cutover baseline (<a href="hey-compiler-output-walkthrough-2-data/import-results.json">import-results.json</a>) compares to <code>0.99.613a</code></caption>
+  <caption>How the pre-cutover baseline (<a href="hey-compiler-output-walkthrough-2-data/import-results.json">import-results.json</a>) compares to today's pipeline</caption>
   <thead>
-    <tr><th>Import Form</th><th>Archived Bring-Up Capture</th><th><code>0.99.613a</code> Resolution (<span class="tag good">works today</span>)</th></tr>
+    <tr><th>Import Form</th><th>Archived Bring-Up Capture</th><th>Current Resolution (<span class="tag good">works today</span>)</th></tr>
   </thead>
   <tbody>
     <tr>
       <td data-label="Import Form"><strong>Namespace, rooted path, explicit selector</strong></td>
       <td data-label="Archived Bring-Up Capture">Resolved, then stopped before cross-unit HIR owner projection</td>
-      <td data-label="0.99.613a Resolution"><code>HeyHir.hey</code> projects provider <code>(unit_id, node_id)</code> into HIR, SSA-MIR, and <code>linkonce_odr</code> workers</td>
+      <td data-label="Current Resolution"><code>HeyHir.hey</code> projects provider <code>(unit_id, node_id)</code> into HIR, SSA-MIR, and <code>linkonce_odr</code> workers</td>
     </tr>
     <tr>
       <td data-label="Import Form"><strong>Module alias (<code>import './bank.hey' as B</code>)</strong></td>
       <td data-label="Archived Bring-Up Capture">Treated alias as a runtime value instead of a namespace</td>
-      <td data-label="0.99.613a Resolution"><code>HeyResolutionAttachment.hey</code> binds module aliases as compile-time namespaces</td>
+      <td data-label="Current Resolution"><code>HeyResolutionAttachment.hey</code> binds module aliases as compile-time namespaces</td>
     </tr>
     <tr>
       <td data-label="Import Form"><strong>Wildcard &amp; facade <code>exposes *</code></strong></td>
       <td data-label="Archived Bring-Up Capture">Missing concrete callable target / facade re-export</td>
-      <td data-label="0.99.613a Resolution"><code>HeyNames.hey</code> attaches concrete <code>(unit_id, node_id)</code> targets over module Strongly Connected Components (<code>SCC</code>s)</td>
+      <td data-label="Current Resolution"><code>HeyNames.hey</code> attaches concrete <code>(unit_id, node_id)</code> targets over module Strongly Connected Components (SCCs)</td>
     </tr>
     <tr>
       <td data-label="Import Form"><strong>Private/omitted names, bare call on dotted import, per-symbol rename</strong></td>
       <td data-label="Archived Bring-Up Capture">Private/omitted refused; per-symbol rename slipped past parse</td>
-      <td data-label="0.99.613a Resolution">All 7 disallowed forms refused with clear diagnostics at <code>resolve-source</code></td>
+      <td data-label="Current Resolution">All 7 disallowed forms refused with clear diagnostics at <code>resolve-source</code></td>
     </tr>
   </tbody>
 </table>
@@ -292,13 +292,13 @@ $ hey phase run chain.mir
 
 <section id="native-ir" aria-labelledby="native-ir-h">
 <h2 id="native-ir-h" data-doc-purpose="See the source-produced Hey SSA graph and per-value integer facts.">What happens in SSA-MIR when an integer overflows 64 bits mid-expression?</h2>
-<p><strong>What would you predict?</strong> Suppose <code>v0 = 9223372036854775807</code> (<code>INT64_MAX</code>), you compute <code>v2 = v0 + 1</code>, and then you subtract <code>1</code> to get <code>v4 = v2 - 1</code>. Does the whole function degrade to heap-boxed <code>BigInt</code>s, or does <code>v2</code> overflow silently?</p>
-<p>Neither! In <code>HeyMirFacts.hey</code> (<span class="tag good">works today</span>), every SSA value carries its own exact <code>[lo..hi]</code> interval, so one wide step doesn't poison the rest of your function. Only <code>v2</code> steps outside signed 64 bits (<code>9223372036854775808</code>) and promotes to <code>REP_MANAGED_INT</code> (exact <code>BigInt</code> today, with 63-bit Small Immediate Integer, <code>SMI</code>, register tagging <span class="tag acc">decided and coming</span>); <code>v0</code>, <code>v1</code>, <code>v3</code>, and the final result <code>v4</code> all stay in <code>i64</code> registers:</p>
+<p><strong>What would you predict?</strong> Suppose <code>v0 = 9223372036854775807</code> (<code>INT64_MAX</code>), you compute <code>v2 = v0 + 1</code>, and then you subtract 1 to get <code>v4 = v2 - 1</code>. Does the whole function degrade to heap-boxed <code>BigInt</code>s, or does <code>v2</code> overflow silently?</p>
+<p>Neither! In <code>HeyMirFacts.hey</code> (<span class="tag good">works today</span>), every SSA value carries its own exact <code>[lo..hi]</code> interval, so one wide step doesn't poison the rest of your function. Only <code>v2</code> steps outside signed 64 bits (<code>9223372036854775808</code>) and promotes to <code>REP_MANAGED_INT</code> (63-bit Small Immediate Integer, SMI, in registers with automatic exact <code>BigInt</code> fallback, <span class="tag good">works today</span>); <code>v0</code>, <code>v1</code>, <code>v3</code>, and the final result <code>v4</code> all stay in unboxed <code>i64</code> registers:</p>
 
 <figure class="fig">
 <svg viewBox="0 0 320 376" role="img" aria-labelledby="ov-t ov-d">
   <title id="ov-t">Per-value SSA integer range propagation across intermediate 64-bit overflow</title>
-  <desc id="ov-d">Vertical SSA dataflow from intermediate_overflow.facts.json (works today): v0 = 9223372036854775807 fits i64; v2 = v0 + 1 reaches 9223372036854775808, promoting only v2 to REP_MANAGED_INT (exact BigInt today; 63-bit tagged Small Immediate Integer SMI decided and coming); v4 = v2 - 1 returns to 9223372036854775807 and fits i64 again. Straight-line ARRAY_INT bounds work today; cyclic loop-SCC ARRAY_INT preservation (Blueprint B1) is decided and coming.</desc>
+  <desc id="ov-d">Vertical SSA dataflow from intermediate_overflow.facts.json (works today): v0 = 9223372036854775807 fits i64; v2 = v0 + 1 reaches 9223372036854775808, promoting only v2 to REP_MANAGED_INT (63-bit tagged Small Immediate Integer SMI with exact BigInt fallback, works today); v4 = v2 - 1 returns to 9223372036854775807 and fits i64 again. Straight-line ARRAY_INT bounds work today; cyclic loop-SCC ARRAY_INT preservation is decided and coming.</desc>
   <rect class="box" x="6" y="6" width="308" height="364" rx="10"/>
   <text x="16" y="28" font-weight="700">Exact Overflow in HeyMirFacts</text>
   <rect class="ok" x="196" y="12" width="106" height="22" rx="11"/>
@@ -314,7 +314,7 @@ $ hey phase run chain.mir
   <rect class="warnb" x="16" y="126" width="288" height="86" rx="7"/>
   <text class="mono" x="26" y="148" font-weight="700">v2 = 9223372036854775808</text>
   <text class="small" x="26" y="170">Exceeds i64 -&gt; REP_MANAGED_INT</text>
-  <text class="small" x="26" y="191">Exact BigInt (63b SMI: decided and coming)</text>
+  <text class="small" x="26" y="191">63-bit SMI + BigInt (works today)</text>
 
   <path d="M160 212v16" stroke="var(--mid)" stroke-width="1.8"/>
   <text class="small" x="170" y="225">- v3 (1)</text>
@@ -327,7 +327,7 @@ $ hey phase run chain.mir
   <text x="160" y="330" text-anchor="middle" font-weight="700">Zero silent wrap · local promotion</text>
   <text class="small" x="160" y="348" text-anchor="middle">Literal ARRAY_INT [lo..hi]: works today</text>
 </svg>
-<figcaption>Inspect the exact <a href="hey-compiler-output-walkthrough-2-data/native-ir/intermediate_overflow.source.hey">source fixture</a>, <a href="hey-compiler-output-walkthrough-2-data/native-ir/intermediate_overflow.mir.json">SSA-MIR JSON</a>, and <a href="hey-compiler-output-walkthrough-2-data/native-ir/intermediate_overflow.facts.json">per-value range facts</a>. Straight-line/literal <code>ARRAY_INT</code> <code>[lo..hi]</code> interval propagation <span class="tag good">works today</span> in <code>0.99.613a</code>, while cyclic loop-<code>SCC</code> <code>ARRAY_INT</code> interval preservation (<code>join(empty(), nil)</code>, Blueprint B1) is <span class="tag acc">decided and coming</span>.</figcaption>
+<figcaption>Inspect the exact <a href="hey-compiler-output-walkthrough-2-data/native-ir/intermediate_overflow.source.hey">source fixture</a>, <a href="hey-compiler-output-walkthrough-2-data/native-ir/intermediate_overflow.mir.json">SSA-MIR JSON</a>, and <a href="hey-compiler-output-walkthrough-2-data/native-ir/intermediate_overflow.facts.json">per-value range facts</a>. Straight-line and literal <code>ARRAY_INT</code> <code>[lo..hi]</code> interval propagation <span class="tag good">works today</span>, while cyclic loop-SCC <code>ARRAY_INT</code> interval preservation is <span class="tag acc">decided and coming</span>.</figcaption>
 </figure>
 
 <p>For straight-line bounded math like <code>local_chain</code>, every SSA value stays in <code>i64</code> from start to finish:</p>
@@ -348,7 +348,7 @@ block 0:
   <tbody>
     <tr><td data-label="SSA Value"><code>v0</code></td><td data-label="Exact Proven Interval"><code>[9223372036854775807..9223372036854775807]</code></td><td data-label="Representation"><code>i64</code></td></tr>
     <tr><td data-label="SSA Value"><code>v1</code></td><td data-label="Exact Proven Interval"><code>[1..1]</code></td><td data-label="Representation"><code>i64</code></td></tr>
-    <tr><td data-label="SSA Value"><code>v2 = v0 + v1</code></td><td data-label="Exact Proven Interval"><code>[9223372036854775808..9223372036854775808]</code></td><td data-label="Representation"><code>REP_MANAGED_INT</code> (<code>BigInt</code> today; 63-bit <code>SMI</code> <span class="tag acc">decided and coming</span>)</td></tr>
+    <tr><td data-label="SSA Value"><code>v2 = v0 + v1</code></td><td data-label="Exact Proven Interval"><code>[9223372036854775808..9223372036854775808]</code></td><td data-label="Representation"><code>REP_MANAGED_INT</code> (63-bit SMI + exact <code>BigInt</code> fallback, <span class="tag good">works today</span>)</td></tr>
     <tr><td data-label="SSA Value"><code>v3</code></td><td data-label="Exact Proven Interval"><code>[1..1]</code></td><td data-label="Representation"><code>i64</code></td></tr>
     <tr><td data-label="SSA Value"><code>v4 = v2 - v3</code></td><td data-label="Exact Proven Interval"><code>[9223372036854775807..9223372036854775807]</code></td><td data-label="Representation"><code>i64</code></td></tr>
   </tbody>
@@ -363,13 +363,13 @@ block 0:
 
 <details id="native-hir-capture" open><summary>Archived bring-up receipt: Direct Hey HIR &amp; scalar Physical MIR stage capture</summary>
 <p><strong>Historical stage receipt<sup><a href="#n2">2</a></sup>:</strong> Binary SHA-256 <code>9ee5d6a5239c90422df51637bd66dcd30703388409998becec69b539671cfa6b</code> recorded the direct Hey HIR cutover and scalar physical-planning suite. Compare <a href="hey-compiler-output-walkthrough-2-data/native-hir/local_chain.hir.json"><code>local_chain.hir.json</code></a> and <a href="hey-compiler-output-walkthrough-2-data/native-hir/local_chain.mir.json"><code>local_chain.mir.json</code></a> alongside the suite logs: <a href="hey-compiler-output-walkthrough-2-data/native-hir/hir-results.json">19 HIR cases</a> · <a href="hey-compiler-output-walkthrough-2-data/native-hir/mir-results.json">19 MIR scope cases</a> · <a href="hey-compiler-output-walkthrough-2-data/native-hir/source-facts-results.json">19 source-facts cases</a> · <a href="hey-compiler-output-walkthrough-2-data/native-hir/synthetic-facts-results.json">18 synthetic-facts cases</a> · <a href="hey-compiler-output-walkthrough-2-data/native-hir/physical-results.json">24 physical-planning cases</a> · <a href="hey-compiler-output-walkthrough-2-data/native-hir/source-physical-results.json">16 source cases planned + 3 gated</a> · <a href="hey-compiler-output-walkthrough-2-data/native-hir/admission-negative.log">14 malformed snapshot rejections</a> · <a href="hey-compiler-output-walkthrough-2-data/native-hir/llvm-boundary.json">early LLVM gate</a>.</p>
-<p>Every carrier that was still gated in that historical snapshot — <code>Bytes</code>, countable <code>range_i64</code>, two-register 16-byte <code>HeyStr</code>, straight-line/literal <code>ARRAY_INT</code> element-interval propagation, indexing, <code>HeyMirOwnership.hey</code>, <code>HeyMirVerify.hey</code>, and <code>HeyMirLlvm.hey</code> — isn't gated anymore; it's built and active in <code>0.99.613a</code><sup><a href="#n1">1</a></sup> (<a href="hey-compiler-from-source-to-native-1.html#representations">Compiler 1 §6–§9</a>).</p>
+<p>Every carrier that was still gated in that historical snapshot — <code>Bytes</code>, countable <code>range_i64</code>, two-register 16-byte <code>HeyStr</code>, straight-line/literal <code>ARRAY_INT</code> element-interval propagation, indexing, <code>HeyMirOwnership.hey</code>, <code>HeyMirVerify.hey</code>, and <code>HeyMirLlvm.hey</code> — isn't gated anymore; it's built and active today<sup><a href="#n1">1</a></sup> (<a href="hey-compiler-from-source-to-native-1.html#representations">Compiler 1 §6–§9</a>).</p>
 </details>
 
 <section id="notes" aria-labelledby="notes-h">
-<h2 id="notes-h" data-doc-purpose="Follow the commit notes attached to the archived captures and 0.99.613a pipeline.">Notes</h2>
+<h2 id="notes-h" data-doc-purpose="Follow the commit notes attached to the archived captures and live pipeline.">Notes</h2>
 <ol>
-<li id="n1">Unified eight-stage native pipeline (<code>tools/hey_selfc_pipeline.hey</code>), 13/13 module import and refusal cases, Physical/Ownership/Verify/LLVM lowering, and verified <code>stage2 == stage3</code> self-hosting in release 607a: <code>835943</code>; zero-cruft Pure-IR cutover (<code>TOTAL count=0 budget=0</code>, <code>ExternDef</code> Application Binary Interface <code>ABI</code> metadata, Perceus <code>O(1)</code> <code>box_retain</code>, straight-line <code>ARRAY_INT</code> range propagation) in <code>0.99.613a</code>: <code>f92d7cc59</code>.</li>
+<li id="n1">Unified eight-stage native pipeline (<code>tools/hey_selfc_pipeline.hey</code>), 13/13 module import and refusal cases, Physical/Ownership/Verify/LLVM lowering, and verified <code>stage2 == stage3</code> self-hosting in release 607a: <code>835943</code>; zero-cruft Pure-IR cutover (<code>TOTAL count=0 budget=0</code>, <code>ExternDef</code> ABI metadata, Perceus O(1) <code>box_retain</code>, straight-line <code>ARRAY_INT</code> range propagation) in 0.99.613a: <code>f92d7cc59</code>; 63-bit tagged SMI in 0.99.614a: <code>a492d0d1b</code>.</li>
 <li id="n2">Direct Hey HIR and scalar Physical MIR stage capture serialized in <code>hey-compiler-output-walkthrough-2-data/native-hir/</code>: <code>1ec3b3</code>.</li>
 <li id="n3">Split-edge <code>block_scopes</code> preservation in <code>HeyIr.hey</code>: <code>6a6576</code>.</li>
 <li id="n4">Earlier SSA-MIR integer range-analysis capture serialized in <code>hey-compiler-output-walkthrough-2-data/native-ir/</code>: <code>2b9343</code>.</li>

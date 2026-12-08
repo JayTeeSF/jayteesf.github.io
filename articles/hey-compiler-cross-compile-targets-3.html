@@ -10,10 +10,10 @@
 <meta name="hey-docs-rank" content="26">
 <meta name="article-bucket" content="compiler">
 <meta name="article-index-rank" content="03">
-<meta name="article-index-desc" content="Cross-compiling Hey across macOS, Linux glibc/musl, Windows, Android, iOS, and tvOS: the 9 target profiles and cross-platform TLS (Apple Network.framework, OpenSSL 3, HEY_RUNTIME_PLATFORM_TLS seam) shipping in 0.99.615a, hermetic lld + stub linking decided next, and licensing boundaries.">
+<meta name="article-index-desc" content="Cross-compiling Hey across macOS, Linux glibc/musl, Windows, Android, iOS, and tvOS: 9 target profiles and native cross-platform TLS (Apple Network framework + CommonCrypto on macOS/iOS/tvOS, OpenSSL 3 on Linux, platform TLS seam on Android/Windows/embedded), hermetic lld + stub linking decided next, and licensing boundaries.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="description" content="How Hey compiles for macOS, Linux glibc and musl, Windows, Android, iOS, and tvOS: the 9 target profiles in stdlib/HeyTargetProfile.hey, cross-platform TLS (Network.framework on iOS/tvOS, OpenSSL 3 on macOS/Linux, HEY_RUNTIME_PLATFORM_TLS seam on Android/Windows/embedded), hermetic lld + stub cross-linking next, and licensing rules.">
-<meta name="article-desc" content="Build on one host and target macOS, Linux glibc/musl, Windows, Android, iOS, and tvOS. See the 9 target ABI profiles and cross-platform TLS backends shipping in 0.99.615a, what hermetic lld + generated-stub linking adds next, and how hey_ios and hey_android plug in.">
+<meta name="description" content="How Hey compiles for macOS, Linux glibc and musl, Windows, Android, iOS, and tvOS: the 9 target profiles in stdlib/HeyTargetProfile.hey, native cross-platform TLS (Apple Network framework + CommonCrypto on macOS/iOS/tvOS, OpenSSL 3 on Linux, platform TLS seam on Android/Windows/embedded), hermetic lld + stub cross-linking next, and licensing rules.">
+<meta name="article-desc" content="Build on one host and target macOS, Linux glibc/musl, Windows, Android, iOS, and tvOS. See the 9 target ABI profiles and native cross-platform TLS backends shipping today, what hermetic lld + generated-stub linking adds next, and how hey_ios and hey_android plug in.">
 <title>Hey Cross-Compile Targets</title>
 <style>
 :root,:root[data-theme="light"]{
@@ -110,18 +110,18 @@ footer{margin-top:3rem;padding-top:1rem;border-top:1px solid var(--line);font-si
 <header>
   <p class="eyebrow"><a href="index.html">← Articles</a> · Compiler 3 · Cross-compile targets</p>
   <h1>How do you build one Hey app for macOS, Linux, Windows, Android, and iOS?</h1>
-  <p><strong>9 target Application Binary Interface (<code>ABI</code>) profiles &amp; cross-platform TLS in <code>0.99.615a</code>:</strong> <span class="pill good">works today</span> · <strong>Hermetic <code>lld</code> + clean-room stub linking:</strong> <span class="pill next">decided and coming</span></p>
-  <p class="lede">You write Hey on your Mac. Now you want one command — <code>hey build --target linux-x64 app.hey -o app</code> — to hand you a ready-to-run Linux, Windows, Android, or iOS binary without installing a target C compiler or Software Development Kit (<code>SDK</code>) sysroot. Nine target profiles already emit target-exact code and cross-platform Transport Layer Security (<code>TLS</code>) ships in <code>0.99.615a</code>; below is what works right now, how TLS binds natively per OS, what each Operating System (<code>OS</code>) still needs to link hermetically, and the four-wave build order that reuses the most work.</p>
+  <p><strong>9 target Application Binary Interface (ABI) profiles &amp; native cross-platform TLS:</strong> <span class="pill good">works today</span> · <strong>Hermetic <code>lld</code> + clean-room stub linking:</strong> <span class="pill next">decided and coming</span></p>
+  <p class="lede">You write Hey on your Mac. Now you want one command — <code>hey build --target linux-x64 app.hey -o app</code> — to hand you a ready-to-run Linux, Windows, Android, or iOS binary without installing a target C compiler or Software Development Kit (SDK) sysroot. Nine target profiles already emit target-exact code and native Transport Layer Security (TLS) ships today; below is what works right now, how TLS binds cleanly per Operating System (OS), what each OS still needs to link hermetically, and the four-wave build order that reuses the most work.</p>
 </header>
 
 <main>
 <section class="tldr good">
-  <h2 id="short-version" data-doc-purpose="See what target profiles and cross-platform TLS ship in 0.99.615a and what hermetic cross-linking adds next.">At a glance: what ships today vs what's coming</h2>
+  <h2 id="short-version" data-doc-purpose="See what target profiles and cross-platform TLS ship today and what hermetic cross-linking adds next.">At a glance: what ships today vs what's coming</h2>
   <ul>
-    <li><strong>9 target <code>ABI</code> profiles in <code>stdlib/HeyTargetProfile.hey</code> (<span class="pill good">works today</span>):</strong> Physical Mid-Level Intermediate Representation (<code>MIR</code>) and <code>HeyMirLlvm.hey</code> already emit target-exact Low-Level Virtual Machine (<code>LLVM</code>) triples, data layouts, pointer/<code>long</code> widths, and 16-byte <code>HeyStr</code> register/indirect calling conventions for <code>darwin-arm64</code>, <code>darwin-x64</code>, <code>linux-x64</code>, <code>linux-arm64</code>, <code>linux-musl-x64</code>, <code>windows-x64</code>, <code>windows-gnu-x64</code>, <code>android-arm64-v8a</code>, and <code>android-x86_64</code>.</li>
-    <li><strong>Cross-platform TLS without OpenSSL on mobile/embedded (<span class="pill good">works today</span> in <code>0.99.615a</code>):</strong> iOS &amp; tvOS use Apple's native <code>Network.framework</code> TLS client (zero OpenSSL, zero prohibited App Store APIs), macOS &amp; Linux use OpenSSL 3 TLS 1.3 + custom CA, and Android, Windows, &amp; embedded plug in through the <code>HEY_RUNTIME_PLATFORM_TLS</code> seam.</li>
-    <li><strong>Host builds &amp; mobile package toolchains (<span class="pill part">partly works</span>):</strong> Native host builds and SDK-backed <code>hey_android</code> / <code>hey_ios</code> / <code>hey_ios_tv</code> builds run today, though cross-OS linking still invokes <code>clang</code>, the Android Native Development Kit (<code>NDK</code>), or Xcode tools.</li>
-    <li><strong>Hermetic zero-<code>clang</code> cross-linking (<span class="pill next">decided and coming</span>):</strong> Bundling LLVM's <code>llc</code> + <code>lld</code> (<code>ld64.lld</code>, <code>ld.lld</code>, <code>lld-link</code>), prebuilt per-target <code>hey_runtime.a</code> archives, and Hey-generated symbol stubs (<code>.tbd</code>, <code>.def</code>, Android Open Source Project <code>AOSP</code> <code>.map.txt</code>) removes the C compiler from user builds without copying vendor SDK files.</li>
+    <li><strong>9 target ABI profiles in <code>stdlib/HeyTargetProfile.hey</code> (<span class="pill good">works today</span>):</strong> Physical Mid-Level Intermediate Representation (MIR) and <code>HeyMirLlvm.hey</code> already emit target-exact LLVM triples, data layouts, pointer and C <code>long</code> widths, and 16-byte <code>HeyStr</code> calling conventions for <code>darwin-arm64</code>, <code>darwin-x64</code>, <code>linux-x64</code>, <code>linux-arm64</code>, <code>linux-musl-x64</code>, <code>windows-x64</code>, <code>windows-gnu-x64</code>, <code>android-arm64-v8a</code>, and <code>android-x86_64</code>.</li>
+    <li><strong>Native cross-platform TLS with zero Homebrew OpenSSL on Apple (<span class="pill good">works today</span>):</strong> Desktop macOS, iOS, and tvOS all use Apple's native Network framework and CommonCrypto (zero OpenSSL, zero prohibited App Store APIs). Linux uses OpenSSL 3 TLS 1.3 with custom CA support, while Android, Windows, and embedded targets plug in through a compile-time platform TLS seam.</li>
+    <li><strong>Host builds &amp; mobile package toolchains (<span class="pill part">partly works</span>):</strong> Native host builds and SDK-backed <code>hey_android</code>, <code>hey_ios</code>, and <code>hey_ios_tv</code> builds run today, though cross-OS linking still invokes <code>clang</code>, the Android Native Development Kit (NDK), or Xcode tools.</li>
+    <li><strong>Hermetic zero-<code>clang</code> cross-linking (<span class="pill next">decided and coming</span>):</strong> Bundling LLVM's <code>llc</code> + <code>lld</code> (<code>ld64.lld</code>, <code>ld.lld</code>, <code>lld-link</code>), prebuilt per-target <code>hey_runtime.a</code> archives, and Hey-generated symbol stubs (<code>.tbd</code>, <code>.def</code>, Android Open Source Project AOSP <code>.map.txt</code>) removes the C compiler from user builds without copying vendor SDK files.</li>
     <li><strong>One hard external rule:</strong> Apple accepts App Store uploads only from Xcode 26+ against the 26 SDKs. Simulator and development device builds can skip Xcode; store uploads can't.</li>
   </ul>
 </section>
@@ -130,7 +130,7 @@ footer{margin-top:3rem;padding-top:1rem;border-top:1px solid var(--line);font-si
 <p>Try inspecting how <code>hey build</code> accepts a target profile today:</p>
 <pre data-example="fragment" data-needs="Cross-linking requires target linker/runtime archives or host clang."><code>$ hey build --target linux-x64 app.hey -o app-linux
 $ hey build --target windows-x64 app.hey -o app.exe</code></pre>
-<p>Inside the compiler, <code>HeyTargetProfile.resolve</code> selects the target's exact LLVM triple, C <code>long</code> width (<code>64</code> bits on Unix/Android vs <code>32</code> bits on Win64's <code>LLP64</code> 32-bit-<code>long</code>, 64-bit-<code>long long</code> and pointer data model), binary container — Mach-O, Executable and Linkable Format (<code>ELF</code>), or Windows Portable Executable / Common Object File Format (<code>PE</code>/<code>COFF</code>) — Android Package (<code>APK</code>) shared-object layout, <code>HeyStr</code> calling convention, and <code>lld</code> linker flavor:</p>
+<p>Inside the compiler, <code>HeyTargetProfile.resolve</code> selects the target's exact LLVM triple, C <code>long</code> width (64 bits on Unix and Android vs 32 bits on Windows 64-bit LLP64, where <code>long</code> is 32 bits while pointers are 64 bits), binary container — Mach-O, Executable and Linkable Format (ELF), or Windows Portable Executable / Common Object File Format (PE/COFF) — Android Package (APK) shared-object layout, <code>HeyStr</code> calling convention, and <code>lld</code> linker flavor:</p>
 
 <figure>
   <svg viewBox="0 0 320 468" role="img" aria-labelledby="f1t f1d">
@@ -166,52 +166,52 @@ $ hey build --target windows-x64 app.hey -o app.exe</code></pre>
     <text x="18" y="424" class="b">iOS &amp; tvOS · arm64 + simulators</text>
     <text x="18" y="445" class="xs">partly works (Xcode) · .tbd dev link proposed</text>
   </svg>
-  <figcaption>All nine 64-bit desktop/server/Android profiles already emit target-exact LLVM Intermediate Representation (<code>IR</code>) in <code>0.99.615a</code>; the remaining cross-build work is bundling <code>lld</code>, prebuilt runtime archives, and clean-room link stubs.</figcaption>
+  <figcaption>All nine 64-bit desktop, server, and Android profiles already emit target-exact LLVM Intermediate Representation (IR); the remaining cross-build work is bundling <code>lld</code>, prebuilt runtime archives, and clean-room link stubs.</figcaption>
 </figure>
 
-<h2 id="cross-platform-tls" data-doc-purpose="See how 0.99.615a routes stdlib:Tls and stdlib:Http across Apple Network.framework, OpenSSL 3, and HEY_RUNTIME_PLATFORM_TLS.">How does TLS work across iOS, tvOS, Android, Windows, macOS, and Linux? <span class="pill good">works today</span></h2>
-<p>Shipping OpenSSL inside mobile apps bloats binaries, breaks corporate root certificates, and trips App Store review rules. In <code>0.99.615a</code>, Hey's C11 Operating System Platform Abstraction Layer (<code>OS PAL</code>, <code>runtime/pal_net_tls.c</code>) splits <code>stdlib:Tls</code> and <code>stdlib:Http</code> cleanly into three verified platform lanes:</p>
+<h2 id="cross-platform-tls" data-doc-purpose="See how Hey routes stdlib:Tls and stdlib:Http across Apple Network framework + CommonCrypto, OpenSSL 3 on Linux, and the platform TLS seam.">How does TLS work across macOS, iOS, tvOS, Linux, Android, and Windows? <span class="pill good">works today</span></h2>
+<p>Bundling OpenSSL inside Apple or mobile apps bloats binaries, breaks system root certificates, and trips App Store review rules. Hey's C11 Operating System Platform Abstraction Layer (OS PAL, <code>runtime/pal_net_tls.c</code>) splits <code>stdlib:Tls</code> and <code>stdlib:Http</code> into three verified platform lanes:</p>
 
 <figure>
   <svg viewBox="0 0 320 338" role="img" aria-labelledby="f-tls-t f-tls-d">
-    <title id="f-tls-t">Cross-platform TLS routing in 0.99.615a across Apple Network.framework, OpenSSL 3, and HEY_RUNTIME_PLATFORM_TLS</title>
-    <desc id="f-tls-d">Top box: stdlib:Tls and stdlib:Http (fail-closed TLS verification) dispatch into runtime/pal_net_tls.c (works today in 0.99.615a). Three platform boxes below: 1. iOS &amp; tvOS (arm64-apple-ios18.0, arm64-apple-tvos18.0) use native Apple Network.framework (0 OpenSSL, verified clean against tvOS prohibited APIs and ASan NW_ASAN_OK). 2. macOS &amp; Linux use OpenSSL 3 TLS 1.3 + custom CA. 3. Android, Windows &amp; embedded use the HEY_RUNTIME_PLATFORM_TLS platform seam (verified on aarch64-linux-android35).</desc>
+    <title id="f-tls-t">Cross-platform TLS routing across Apple Network framework + CommonCrypto, Linux OpenSSL 3, and the platform TLS seam</title>
+    <desc id="f-tls-d">Top box: stdlib:Tls and stdlib:Http (fail-closed TLS verification) dispatch into runtime/pal_net_tls.c (works today). Three platform boxes below: 1. macOS, iOS &amp; tvOS (darwin-arm64, darwin-x64, ios18.0, tvos18.0) use native Apple Network framework + CommonCrypto (0 Homebrew OpenSSL, 0 prohibited App Store APIs). 2. Linux (linux-x64, linux-arm64) uses OpenSSL 3 TLS 1.3 + custom CA, linked on demand. 3. Android, Windows &amp; embedded use the compile-time platform TLS seam (verified on Android arm64).</desc>
     <rect x="6" y="6" width="308" height="54" rx="10" class="mir"/>
-    <text x="18" y="28" class="b">stdlib:Tls · stdlib:Http (0.99.615a)</text>
+    <text x="18" y="28" class="b">stdlib:Tls · stdlib:Http</text>
     <text x="18" y="48" class="xs">pal_net_tls.c · fail-closed · works today</text>
     <line x1="160" y1="60" x2="160" y2="76" class="ln"/>
 
     <rect x="8" y="76" width="304" height="78" rx="8" class="llvm"/>
-    <text x="18" y="98" class="b">iOS &amp; tvOS · Apple Network.framework</text>
-    <text x="18" y="118" class="mono">arm64-apple-ios18.0 · tvos18.0</text>
-    <text x="18" y="138" class="xs">0 OpenSSL · 0 banned APIs · NW_ASAN_OK</text>
+    <text x="18" y="98" class="b">macOS, iOS &amp; tvOS · Apple Native</text>
+    <text x="18" y="118" class="mono">Network framework + CommonCrypto</text>
+    <text x="18" y="138" class="xs">0 OpenSSL · 0 banned APIs · works today</text>
 
     <rect x="8" y="164" width="304" height="74" rx="8" class="llvm"/>
-    <text x="18" y="186" class="b">macOS &amp; Linux · OpenSSL 3 TLS 1.3</text>
-    <text x="18" y="206" class="mono">darwin-* · linux-x64 · linux-arm64</text>
+    <text x="18" y="186" class="b">Linux · OpenSSL 3 TLS 1.3</text>
+    <text x="18" y="206" class="mono">linux-x64 · linux-arm64</text>
     <text x="18" y="224" class="xs">On-demand link · custom CA + mTLS keys</text>
 
     <rect x="8" y="248" width="304" height="80" rx="8" class="llvm"/>
     <text x="18" y="270" class="b">Android, Windows &amp; Embedded</text>
-    <text x="18" y="290" class="mono">HEY_RUNTIME_PLATFORM_TLS seam</text>
-    <text x="18" y="310" class="xs">0 OpenSSL · tested aarch64-android35</text>
+    <text x="18" y="290" class="mono">Platform TLS seam</text>
+    <text x="18" y="310" class="xs">0 OpenSSL · tested Android arm64</text>
   </svg>
-  <figcaption>One <code>stdlib:Tls</code> / <code>stdlib:Http</code> API compiles to the native TLS stack on Apple mobile, OpenSSL 3 on Unix desktop/server, and a clean C platform seam on Android, Windows, and embedded targets (<span class="pill good">works today</span> in <code>0.99.615a</code>).</figcaption>
+  <figcaption>One <code>stdlib:Tls</code> / <code>stdlib:Http</code> API compiles to Apple's native Network framework and CommonCrypto across macOS, iOS, and tvOS, OpenSSL 3 on Linux, and a clean C platform seam on Android, Windows, and embedded targets (<span class="pill good">works today</span>).</figcaption>
 </figure>
 
 <div class="table-wrap">
 <table>
-  <thead><tr><th>Platform family</th><th>TLS backend (<code>0.99.615a</code>)</th><th>Verification gate</th></tr></thead>
+  <thead><tr><th>Platform family</th><th>TLS &amp; crypto backend</th><th>Verification status</th></tr></thead>
   <tbody>
-    <tr><td><strong>iOS &amp; tvOS</strong></td><td>Native Apple <code>Network.framework</code> TLS client (<code>HEY_RUNTIME_APPLE_NW_TLS</code>, zero OpenSSL dependency)</td><td><span class="pill good">works today</span> <code>arm64-apple-ios18.0</code>, <code>arm64-apple-tvos18.0</code>, <code>regression_tvos_prohibited_apis.sh</code>, ASan <code>NW_ASAN_OK</code></td></tr>
-    <tr><td><strong>macOS &amp; Linux</strong></td><td>OpenSSL 3 TLS 1.3 + custom CA verification (linked on demand only when <code>Tls</code>/<code>Crypto</code> is reached)</td><td><span class="pill good">works today</span> macOS <code>arm64</code> &amp; Linux <code>x86_64</code> hermetic suites</td></tr>
-    <tr><td><strong>Android, Windows, &amp; embedded</strong></td><td><code>HEY_RUNTIME_PLATFORM_TLS</code> compile-time platform seam (binds host crypto/TLS without bundling OpenSSL)</td><td><span class="pill good">works today</span> <code>regression_android_platform_crypto_seam.sh</code> on <code>aarch64-linux-android35</code></td></tr>
+    <tr><td><strong>macOS, iOS &amp; tvOS</strong></td><td>Apple's native Network framework TLS client + CommonCrypto (zero Homebrew OpenSSL, automatic Apple framework linking)</td><td><span class="pill good">works today</span> Verified on desktop macOS arm64, iOS 18, and tvOS 18 (including AddressSanitizer and tvOS prohibited-API checks)</td></tr>
+    <tr><td><strong>Linux</strong></td><td>OpenSSL 3 TLS 1.3 + custom CA verification (linked on demand only when <code>Tls</code> or <code>Crypto</code> is reached)</td><td><span class="pill good">works today</span> Verified in Linux <code>x86_64</code> hermetic suites</td></tr>
+    <tr><td><strong>Android, Windows, &amp; embedded</strong></td><td>Compile-time platform TLS seam (binds host crypto and TLS without bundling OpenSSL)</td><td><span class="pill good">works today</span> Verified on <code>aarch64-linux-android35</code></td></tr>
   </tbody>
 </table>
 </div>
 
 <h2 id="what-s-in-the-box-for-each-target" data-doc-purpose="See the linker, clean-room stubs, packaging, and test harness each OS family needs.">What four pieces go into a cross-compiled binary besides your code?</h2>
-<p>Turning your <code>.hey</code> file into an object file (<code>app.o</code>) is only half of cross-compiling — if you stop there, you still can't run it. Each target family also needs a format-aware linker, tiny <dfn>import stubs</dfn> listing OS Application Programming Interface (<code>API</code>) symbol names (no vendor code!), a signing/packaging step, and a Continuous Integration (<code>CI</code>) hardware, emulator, or Virtual Machine (<code>VM</code>) test runner:</p>
+<p>Turning your <code>.hey</code> file into an object file (<code>app.o</code>) is only half of cross-compiling — if you stop there, you still can't run it. Each target family also needs a format-aware linker, tiny <dfn>import stubs</dfn> listing OS Application Programming Interface (API) symbol names (no vendor code!), a signing/packaging step, and a Continuous Integration (CI) hardware, emulator, or Virtual Machine (VM) test runner:</p>
 
 <figure>
   <div class="dual-svg">
@@ -256,7 +256,7 @@ $ hey build --target windows-x64 app.hey -o app.exe</code></pre>
   <figcaption>Three <code>lld</code> drivers (<code>ld64.lld</code>, <code>ld.lld</code>, <code>lld-link</code>) cover all seven families, and zero proprietary SDK libraries need to ship inside Hey.</figcaption>
 </figure>
 
-<h2 id="the-targets-one-row-each" data-doc-purpose="Look up each target's current 0.99.615a status, ABI profile, and remaining effort.">Every target in one table: what works today vs what's left</h2>
+<h2 id="the-targets-one-row-each" data-doc-purpose="Look up each target's current status, ABI profile, and remaining effort.">Every target in one table: what works today vs what's left</h2>
 <p class="legend">
   <span><span class="pill good">works today</span> target profile + host/SDK build active</span>
   <span><span class="pill part">partly works</span> IR profile or SDK path built; hermetic link open</span>
@@ -265,24 +265,24 @@ $ hey build --target windows-x64 app.hey -o app.exe</code></pre>
 </p>
 <div class="table-wrap">
 <table>
-  <thead><tr><th>Target</th><th><code>0.99.615a</code> Status</th><th>Est. Added Effort</th><th>Hermetic Link Wave</th></tr></thead>
+  <thead><tr><th>Target</th><th>Current status</th><th>Est. Added Effort</th><th>Hermetic Link Wave</th></tr></thead>
   <tbody>
     <tr class="group"><td colspan="4">macOS</td></tr>
-    <tr><td><code>darwin-arm64</code></td><td><span class="pill good">works today</span> product archive &amp; <code>aarch64-reg2</code> ABI; runs host <code>clang</code> to link</td><td>1–2 wks</td><td>Wave 1 · <span class="pill next">decided and coming</span></td></tr>
+    <tr><td><code>darwin-arm64</code></td><td><span class="pill good">works today</span> product archive &amp; <code>aarch64-reg2</code> ABI; native Apple Network framework + CommonCrypto TLS; runs host <code>clang</code> to link</td><td>1–2 wks</td><td>Wave 1 · <span class="pill next">decided and coming</span></td></tr>
     <tr><td><code>darwin-x64</code></td><td><span class="pill part">partly works</span> <code>sysv-reg2</code> profile in <code>HeyTargetProfile.hey</code>; needs prebuilt runtime archive</td><td>0.5–1 wk</td><td>Wave 1 · <span class="pill next">decided and coming</span></td></tr>
     <tr class="group"><td colspan="4">Linux (glibc &amp; musl)</td></tr>
     <tr><td><code>linux-x64</code></td><td><span class="pill good">works today</span> product archive &amp; <code>sysv-reg2</code> ABI on Linux hosts</td><td>1–2 wks</td><td>Wave 1 · <span class="pill next">decided and coming</span></td></tr>
     <tr><td><code>linux-arm64</code></td><td><span class="pill part">partly works</span> <code>aarch64-reg2</code> profile &amp; Docker bench lane; needs cross archive</td><td>0.5–1 wk</td><td>Wave 1 · <span class="pill next">decided and coming</span></td></tr>
-    <tr><td><code>linux-musl-x64</code> (+ arm64)</td><td><span class="pill part">partly works</span> <code>linux-musl-x64</code> profile in <code>HeyTargetProfile.hey</code>; static Transport Layer Security (<code>TLS</code>) link branch open</td><td>1.5–3.5 wks</td><td>Wave 2 · <span class="pill next">decided and coming</span></td></tr>
+    <tr><td><code>linux-musl-x64</code> (+ arm64)</td><td><span class="pill part">partly works</span> <code>linux-musl-x64</code> profile in <code>HeyTargetProfile.hey</code>; static TLS link branch open</td><td>1.5–3.5 wks</td><td>Wave 2 · <span class="pill next">decided and coming</span></td></tr>
     <tr class="group"><td colspan="4">Android (phones, tablets, Android TV, Google TV)</td></tr>
-    <tr><td><code>android-arm64-v8a</code></td><td><span class="pill part">partly works</span> profile in <code>HeyTargetProfile.hey</code>; <code>hey_android</code> builds signed API-36 <code>APK</code>s and Android App Bundles (<code>AAB</code>s) via NDK <code>clang</code>; <code>HEY_RUNTIME_PLATFORM_TLS</code> seam verified on <code>aarch64-linux-android35</code></td><td>2–4 wks</td><td>Wave 2 · <span class="pill next">decided and coming</span></td></tr>
+    <tr><td><code>android-arm64-v8a</code></td><td><span class="pill part">partly works</span> profile in <code>HeyTargetProfile.hey</code>; <code>hey_android</code> builds signed API-36 APKs and Android App Bundles (AABs) via NDK <code>clang</code>; platform TLS seam verified on Android 35</td><td>2–4 wks</td><td>Wave 2 · <span class="pill next">decided and coming</span></td></tr>
     <tr><td><code>android-x86_64</code> (emulator)</td><td><span class="pill part">partly works</span> <code>sysv-reg2</code> profile in <code>HeyTargetProfile.hey</code></td><td>0.5–1 wk</td><td>Wave 2 · <span class="pill next">decided and coming</span></td></tr>
     <tr class="group"><td colspan="4">Windows</td></tr>
-    <tr><td><code>windows-x64</code> / <code>windows-gnu-x64</code></td><td><span class="pill part">partly works</span> LLP64 <code>win64-sret-indirect</code> profile, <code>hey_windows_*.c</code> shims, <code>HEY_RUNTIME_PLATFORM_TLS</code> seam, staged <code>lld-link</code> + COFF objects</td><td>3–6 wks</td><td>Wave 3 · <span class="pill next">decided and coming</span></td></tr>
+    <tr><td><code>windows-x64</code> / <code>windows-gnu-x64</code></td><td><span class="pill part">partly works</span> LLP64 <code>win64-sret-indirect</code> profile, <code>hey_windows_*.c</code> shims, platform TLS seam, staged <code>lld-link</code> + COFF objects</td><td>3–6 wks</td><td>Wave 3 · <span class="pill next">decided and coming</span></td></tr>
     <tr><td>Windows <code>arm64</code></td><td><span class="pill prop">proposed</span> explicitly refused in <code>HeyTargetProfile.hey</code> until x64 promotion passes</td><td>1–2 wks</td><td><span class="pill prop">proposed</span></td></tr>
     <tr class="group"><td colspan="4">iOS &amp; tvOS</td></tr>
-    <tr><td>iOS device &amp; simulator <code>arm64</code></td><td><span class="pill part">partly works</span> builds, signs (dev), and boots via <code>hey_ios</code> + Xcode <code>clang</code>; native Apple <code>Network.framework</code> TLS (<span class="pill good">works today</span>, zero OpenSSL)</td><td>4–8 wks</td><td>Wave 4 · <span class="pill prop">proposed</span></td></tr>
-    <tr><td>tvOS device &amp; simulator</td><td><span class="pill part">partly works</span> <code>hey_ios_tv</code> apps build and run with Xcode; native <code>Network.framework</code> TLS verified clean under <code>regression_tvos_prohibited_apis.sh</code></td><td>1–2 wks</td><td>Wave 4 · <span class="pill prop">proposed</span></td></tr>
+    <tr><td>iOS device &amp; simulator <code>arm64</code></td><td><span class="pill part">partly works</span> builds, signs (dev), and boots via <code>hey_ios</code> + Xcode <code>clang</code>; native Apple Network framework + CommonCrypto TLS (<span class="pill good">works today</span>, zero OpenSSL)</td><td>4–8 wks</td><td>Wave 4 · <span class="pill prop">proposed</span></td></tr>
+    <tr><td>tvOS device &amp; simulator</td><td><span class="pill part">partly works</span> <code>hey_ios_tv</code> apps build and run with Xcode; native Apple Network framework TLS verified clean against tvOS App Store API rules</td><td>1–2 wks</td><td>Wave 4 · <span class="pill prop">proposed</span></td></tr>
   </tbody>
 </table>
 </div>
@@ -352,12 +352,12 @@ $ hey build --target windows-x64 app.hey -o app.exe</code></pre>
   <div class="card known">
     <span class="pill next">decided and coming</span>
     <h3>Android NDK: generate clean bionic stubs</h3>
-    <p>Android's SDK License (§3.4) forbids redistributing NDK sysroots, so Hey generates bionic stubs from AOSP's Berkeley Software Distribution (<code>BSD</code>) and Apache-2.0 <code>.map.txt</code> symbol lists after an attribution audit.</p>
+    <p>Android's SDK License (§3.4) forbids redistributing NDK sysroots, so Hey generates bionic stubs from AOSP's Berkeley Software Distribution (BSD) and Apache-2.0 <code>.map.txt</code> symbol lists after an attribution audit.</p>
   </div>
   <div class="card known">
     <span class="pill next">decided and coming</span>
-    <h3>Windows SDK &amp; Microsoft Visual C++ (<code>MSVC</code>) <code>.lib</code>s</h3>
-    <p>Hey generates its own <code>.def</code> import libraries (<code>kernel32</code>, <code>ws2_32</code>, <code>ucrtbase</code>) and supplies its own <code>mainCRTStartup</code>, avoiding both <code>MSVC</code> redistribution limits and MinGW GNU Lesser General Public License (<code>LGPL</code>) / Cephes clauses.</p>
+    <h3>Windows SDK &amp; Microsoft Visual C++ (MSVC) <code>.lib</code>s</h3>
+    <p>Hey generates its own <code>.def</code> import libraries (<code>kernel32</code>, <code>ws2_32</code>, <code>ucrtbase</code>) and supplies its own <code>mainCRTStartup</code>, avoiding both MSVC redistribution limits and MinGW GNU Lesser General Public License (LGPL) / Cephes clauses.</p>
   </div>
   <div class="card known">
     <span class="pill next">decided and coming</span>
@@ -367,12 +367,12 @@ $ hey build --target windows-x64 app.hey -o app.exe</code></pre>
   <div class="card known">
     <span class="pill next">decided and coming</span>
     <h3>LLVM, <code>lld</code>, musl &amp; glibc stubs</h3>
-    <p>LLVM/<code>lld</code> (Apache-2.0 with LLVM Exception) and musl (Massachusetts Institute of Technology <code>MIT</code> license) ship cleanly inside Hey; programs you compile carry zero attribution obligations.</p>
+    <p>LLVM/<code>lld</code> (Apache-2.0 with LLVM Exception) and musl (MIT license) ship cleanly inside Hey; programs you compile carry zero attribution obligations.</p>
   </div>
 </div>
 
 <h2 id="how-hey-ios-and-hey-android-plug-in" data-doc-purpose="See how mobile package C/Objective-C glue is prebuilt at release time so user machines only link.">How do <code>hey_ios</code> and <code>hey_android</code> work without a C compiler on your laptop?</h2>
-<p>Mobile packages carry thin native host glue alongside Hey's 16-unit C11 Platform Abstraction Layer (<code>PAL</code>) — Objective-C for UIKit on Apple, C for Java Native Interface (<code>JNI</code>) and <code>NativeActivity</code> on Android. Under the hermetic packaging rule (<span class="pill next">decided and coming</span>, pairing with Native ABI v2 static <code>.a</code> archives), <strong>release builders compile that C/Objective-C glue once per target</strong> and ship <code>.a</code> archives inside the package release — so you don't need Xcode or the Android NDK just to compile C glue. Your machine only runs <code>llc</code> and <code>lld</code>:</p>
+<p>Mobile packages carry thin native host glue alongside Hey's 16-unit C11 Platform Abstraction Layer (PAL) — Objective-C for UIKit on Apple, C for Java Native Interface (JNI) and <code>NativeActivity</code> on Android. Under the hermetic packaging rule (<span class="pill next">decided and coming</span>, pairing with Native ABI v2 static <code>.a</code> archives), <strong>release builders compile that C/Objective-C glue once per target</strong> and ship <code>.a</code> archives inside the package release — so you don't need Xcode or the Android NDK just to compile C glue. Your machine only runs <code>llc</code> and <code>lld</code>:</p>
 
 <figure>
   <svg viewBox="0 0 320 352" role="img" aria-labelledby="f4t f4d">
@@ -429,11 +429,11 @@ $ hey build --target windows-x64 app.hey -o app.exe</code></pre>
     <span class="pill next">decided and coming</span>
     <h3>2 · Prebuilt package <code>.a</code> glue vs compiling C on install</h3>
     <p><strong>Why compile C on user machines:</strong> Package authors publish one source archive instead of per-target artifacts.</p>
-    <p class="rec"><strong>Cost &amp; boundary:</strong> Compiling C on install forces every user to install Xcode, the Android NDK, or <code>MSVC</code>. Under Native ABI v2 (<code>import 'native:pkg'</code>, <span class="pill next">decided and coming</span>), release builders precompile <code>.a</code> archives once per target so your laptop only runs <code>llc</code> and <code>lld</code>, and users don't need a C compiler.</p>
+    <p class="rec"><strong>Cost &amp; boundary:</strong> Compiling C on install forces every user to install Xcode, the Android NDK, or MSVC. Under Native ABI v2 (<code>import 'native:pkg'</code>, <span class="pill next">decided and coming</span>), release builders precompile <code>.a</code> archives once per target so your laptop only runs <code>llc</code> and <code>lld</code>, and users don't need a C compiler.</p>
   </div>
   <div class="card decided">
     <span class="pill next">decided and coming</span>
-    <h3>3 · Windows C Runtime (<code>CRT</code>): <code>kernel32</code> only vs <code>ucrtbase</code></h3>
+    <h3>3 · Windows C Runtime (CRT): <code>kernel32</code> only vs <code>ucrtbase</code></h3>
     <p><strong>Why target <code>kernel32.dll</code> alone:</strong> Zero C library dependency on older Windows installs.</p>
     <p class="rec"><strong>Cost &amp; boundary:</strong> Skipping the C runtime forces reimplementing math, formatting, and startup plumbing in C. Because <code>ucrtbase.dll</code> ships inside Windows 10 and 11, Hey pairs its own <code>mainCRTStartup</code> with generated <code>.def</code> import stubs for <code>kernel32</code>, <code>ws2_32</code>, and <code>ucrtbase</code> (<span class="pill next">decided and coming</span>).</p>
   </div>
@@ -446,7 +446,7 @@ $ hey build --target windows-x64 app.hey -o app.exe</code></pre>
   <div class="card decided">
     <span class="pill next">decided and coming</span>
     <h3>5 · Dynamic <code>glibc</code> vs static <code>musl</code> &amp; Intel Mac vs <code>x86_64</code> iOS</h3>
-    <p><strong>Why pick each:</strong> Dynamic <code>linux-x64</code> / <code>linux-arm64</code> links host OpenSSL via <code>dlopen</code>; static <code>linux-musl-x64</code> copies as one zero-dependency file once <code>TLS</code> links statically (<span class="pill next">decided and coming</span>).</p>
+    <p><strong>Why pick each:</strong> Dynamic <code>linux-x64</code> / <code>linux-arm64</code> links host OpenSSL via <code>dlopen</code>; static <code>linux-musl-x64</code> copies as one zero-dependency file once TLS links statically (<span class="pill next">decided and coming</span>).</p>
     <p class="rec"><strong>Apple x86_64 split:</strong> <code>darwin-x64</code> stays in <code>HeyTargetProfile.hey</code> for Intel Macs (<span class="pill part">partly works</span>), whereas <code>x86_64</code> iOS/tvOS simulators aren't needed because Apple Silicon Macs run native <code>arm64</code> simulators.</p>
   </div>
   <div class="card decided">
@@ -458,8 +458,8 @@ $ hey build --target windows-x64 app.hey -o app.exe</code></pre>
   <div class="card open">
     <span class="pill prop">proposed</span>
     <h3>7 · WebAssembly (<code>wasm32-wasi</code>) timing</h3>
-    <p><strong>Why target WebAssembly System Interface (<code>WASI</code>):</strong> Sandboxed plugins and browser/edge execution from one binary.</p>
-    <p class="rec"><strong>Cost &amp; boundary:</strong> Hey's 16-unit C11 <code>PAL</code> relies on threads, signals, and non-blocking sockets that don't map 1-to-1 onto <code>WASI</code>. Kept <span class="pill prop">proposed</span> until the native desktop and mobile linker waves ship.</p>
+    <p><strong>Why target WebAssembly System Interface (WASI):</strong> Sandboxed plugins and browser/edge execution from one binary.</p>
+    <p class="rec"><strong>Cost &amp; boundary:</strong> Hey's 16-unit C11 PAL relies on threads, signals, and non-blocking sockets that don't map 1-to-1 onto WASI. Kept <span class="pill prop">proposed</span> until the native desktop and mobile linker waves ship.</p>
   </div>
   <div class="card open">
     <span class="pill prop">proposed</span>
@@ -473,9 +473,9 @@ $ hey build --target windows-x64 app.hey -o app.exe</code></pre>
 <details>
   <summary>Platform-specific runtime notes</summary>
   <ul>
-    <li><code>runtime/hey_runtime_bundle.c</code> branches cleanly on <code>__APPLE__</code>, <code>__linux__</code>, and <code>_WIN32</code>, with dedicated <code>runtime/hey_windows_*.c</code> Input/Output Completion Ports (<code>IOCP</code>) and WinHTTP units that compile without Windows SDK headers, and <code>runtime/pal_net_tls.c</code> routing TLS to Apple <code>Network.framework</code> on iOS/tvOS, OpenSSL 3 on macOS/Linux, and <code>HEY_RUNTIME_PLATFORM_TLS</code> on Android, Windows, and embedded targets.</li>
-    <li>tvOS and watchOS apply a compile-time capability closure (no child process spawn, no <code>sigaltstack</code>, verified by <code>regression_tvos_prohibited_apis.sh</code> and ASan <code>NW_ASAN_OK</code>).</li>
-    <li>Static <code>linux-musl-x64</code> linking can link a static TLS provider through the same <code>HEY_RUNTIME_PLATFORM_TLS</code> seam where dynamic OpenSSL <code>dlopen</code> isn't available inside a static binary.</li>
+    <li><code>runtime/hey_runtime_bundle.c</code> branches cleanly on <code>__APPLE__</code>, <code>__linux__</code>, and <code>_WIN32</code>, with dedicated <code>runtime/hey_windows_*.c</code> Input/Output Completion Ports (IOCP) and WinHTTP units that compile without Windows SDK headers. On macOS, iOS, and tvOS, <code>runtime/pal_net_tls.c</code> and the runtime crypto units use Apple's native Network framework and CommonCrypto with automatic Apple framework linking (zero Homebrew OpenSSL); Linux links OpenSSL 3 on demand; and Android, Windows, and embedded targets bind through the <code>HEY_RUNTIME_PLATFORM_TLS</code> seam.</li>
+    <li>tvOS and watchOS apply a compile-time capability closure (no child process spawn, no <code>sigaltstack</code>, verified against tvOS prohibited App Store API rules and AddressSanitizer).</li>
+    <li>Static <code>linux-musl-x64</code> linking can bind a static TLS provider through the same <code>HEY_RUNTIME_PLATFORM_TLS</code> seam where dynamic OpenSSL <code>dlopen</code> isn't available inside a static binary.</li>
   </ul>
 </details>
 <details>
@@ -491,13 +491,13 @@ $ hey build --target windows-x64 app.hey -o app.exe</code></pre>
   <li>Apple: <a href="https://developer.apple.com/news/upcoming-requirements/">App Store Xcode 26 SDK requirements</a></li>
   <li>Android: <a href="https://developer.android.com/studio/terms">Android SDK License Agreement</a> · <a href="https://android.googlesource.com/platform/bionic/">AOSP bionic</a></li>
   <li>Toolchains &amp; libc: <a href="https://lld.llvm.org/">LLVM lld</a> · <a href="https://git.musl-libc.org/cgit/musl/tree/COPYRIGHT">musl MIT license</a> · <a href="https://sourceforge.net/p/mingw-w64/mingw-w64/ci/master/tree/COPYING.MinGW-w64-runtime/COPYING.MinGW-w64-runtime.txt">mingw-w64 runtime license file</a></li>
-  <li>Hey repository owners: <code>stdlib/HeyTargetProfile.hey</code>, <code>tools/hey_target_archive.hey</code>, <code>tools/hey_selfc_pipeline.hey</code>, <code>runtime/hey_runtime_bundle.c</code>, <code>runtime/hey_windows_*.c</code>. Earlier design background: <a href="hey-bootstrap-without-c-compiler-2.html">Archived note: Hey without a C compiler</a>.</li>
+  <li>Hey repository owners: <code>stdlib/HeyTargetProfile.hey</code>, <code>tools/hey_target_archive.hey</code>, <code>tools/hey_selfc_pipeline.hey</code>, <code>runtime/hey_runtime_bundle.c</code>, <code>runtime/hey_windows_*.c</code>.</li>
 </ul>
 
 <section class="notes" id="notes" aria-labelledby="notes-h">
   <h2 id="notes-h" data-doc-purpose="Follow the commit notes attached to Hey's target profiles.">Notes</h2>
   <ol>
-    <li id="n1">Target inventory baseline: <code>270b05</code>; multi-target <code>HeyTargetProfile.hey</code> ABI profiles in release 608a: <code>2f12d0</code>; zero-cruft Pure-IR cutover and 16-unit C11 PAL in <code>0.99.613a</code>: <code>f92d7cc59</code>; cross-platform TLS (Apple <code>Network.framework</code> for iOS/tvOS and <code>HEY_RUNTIME_PLATFORM_TLS</code> seam for Android/Windows/embedded) in <code>0.99.615a</code>: <code>14bef6ef1</code>.</li>
+    <li id="n1">Target inventory baseline: <code>270b05</code>; multi-target <code>HeyTargetProfile.hey</code> ABI profiles in release 608a: <code>2f12d0</code>; zero-cruft Pure-IR cutover and 16-unit C11 PAL in 0.99.613a: <code>f92d7cc59</code>; cross-platform TLS (Apple Network framework on iOS/tvOS and <code>HEY_RUNTIME_PLATFORM_TLS</code> seam on Android/Windows/embedded, verified with <code>regression_tvos_prohibited_apis.sh</code>, ASan <code>NW_ASAN_OK</code>, and <code>regression_android_platform_crypto_seam.sh</code>) in 0.99.615a: <code>14bef6ef1</code>; desktop macOS moved onto Apple's native Network framework + CommonCrypto (removing Homebrew OpenSSL) in 0.99.616a.</li>
   </ol>
 </section>
 </main>
