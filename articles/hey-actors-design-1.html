@@ -77,11 +77,11 @@ footer{margin-top:2.8rem;padding-top:1rem;border-top:1px solid var(--line);color
 <body>
 <nav class="hey-docs-nav" aria-label="Hey documentation"><a href="hey-docs-index.html">← Hey docs index</a><span aria-hidden="true">·</span><a href="hey-guide-start-here-first-steps-1.html">Start here: First steps (Guide 1)</a></nav>
 <main>
-<p class="eyebrow"><a href="index.html">&larr; Articles</a> · Archived decision brief · audited against 0.99.616a</p>
+<p class="eyebrow"><a href="index.html">&larr; Articles</a> · Archived decision brief · audited against v0.99.617a</p>
 <h1>Why an idle Hey actor fits in ~172 bytes: the five design decisions</h1>
 
 <div class="redirect-banner" role="note">
-<p><strong>Looking for the live actor reference?</strong> Four of the five decisions in this archived brief ship today in 0.99.616a—go straight to <a href="hey-reference-actors-and-failure-4.html"><strong>Reference 4: Actors and failure</strong></a> for runnable patterns or <a href="hey-actors-million-actors-2.html"><strong>Actors 2: How Hey runs a million actors</strong></a> for the 1.188 s / 159.5 MiB Linux benchmark story. We've kept this compact brief online so existing links don't break.</p>
+<p><strong>Looking for the live actor reference?</strong> All five decisions in this archived brief now ship in v0.99.617a—go straight to <a href="hey-reference-actors-and-failure-4.html"><strong>Reference 4: Actors and failure</strong></a> for runnable patterns or <a href="hey-actors-million-actors-2.html"><strong>Actors 2: How Hey runs a million actors</strong></a> for the 0.857-second million-actor benchmark story. We've kept this compact brief online so existing links don't break.</p>
 </div>
 
 <p class="lede">When we first sketched Hey's actors, each actor spawned an operating-system (OS) thread with a megabyte stack—so a few thousand actors hit the wall and couldn't scale further. Shrinking an idle actor down to ~172 bytes without giving up Erlang-style supervision took five deliberate rulings.</p>
@@ -92,8 +92,8 @@ footer{margin-top:2.8rem;padding-top:1rem;border-top:1px solid var(--line);color
 <li><strong>Fixed M:N worker pool (<span class="badge b-works">works today</span>):</strong> both <code>spawn</code> and <code>supervise</code> run on one worker thread per central processing unit (CPU) core.</li>
 <li><strong><code>receive</code> stays at the top of the loop (<span class="badge b-works">works today</span>):</strong> no mid-handler coroutine frames or 400 KiB compiler state machines.</li>
 <li><strong>Vyukov lock-free Multi-Producer, Single-Consumer (MPSC) mailbox with small inline payloads (<span class="badge b-works">works today</span>):</strong> one atomic pointer swap per <code>send</code>, small payloads (up to 16 bytes) stored inline without per-message heap allocation, paired with Pony backpressure and <code>mailbox_ceiling</code>.</li>
-<li><strong>Go/Tokio work stealing (<span class="badge b-works">works today</span>):</strong> 4,096-slot per-worker rings, 1-item Last-In, First-Out (LIFO) slot, and atomic steal-half.</li>
-<li><strong>Share immutable messages by reference (<span class="badge b-decided">decided and coming</span>):</strong> atomic Reference Counting (RC) freeze-on-share + unique-owner moves instead of deep copies.</li>
+<li><strong>Go/Tokio work stealing and bounded inline idle turns (<span class="badge b-works">works today</span>):</strong> 4,096-slot per-worker rings, 1-item Last-In, First-Out (LIFO) slot, atomic steal-half, and bounded inline turns when sending to an idle actor.</li>
+<li><strong>Share immutable messages by reference (<span class="badge b-works">works today</span>):</strong> atomic Reference Counting (RC) freeze-on-share plus unique-owner moves on large containers instead of deep copies, paired with 30-second turn budgets and 5-second graceful stop.</li>
 </ol>
 </section>
 
@@ -129,7 +129,7 @@ $ echo $?
 <figure class="fig">
 <svg viewBox="0 0 320 250" role="img" aria-labelledby="ad0t ad0d">
 <title id="ad0t">Four prototype bottlenecks mapped to five runtime decisions</title>
-<desc id="ad0d">Prototype bottlenecks mapped to proven runtime choices: 1. 1 OS thread per actor mapped to M:N worker pool + top-of-loop receive (works today); 2. Global mailbox mutex mapped to Vyukov MPSC atomic swap + 4,096-slot work stealing (works today); 3. Deep-copied heap payloads mapped to Perceus unique-owner move + atomic RC sharing (decided and coming).</desc>
+<desc id="ad0d">Prototype bottlenecks mapped to proven runtime choices: 1. 1 OS thread per actor mapped to M:N worker pool + top-of-loop receive (works today); 2. Global mailbox mutex mapped to Vyukov MPSC atomic swap + 4,096-slot work stealing (works today); 3. Deep-copied heap payloads mapped to unique-owner move + atomic RC sharing (works today).</desc>
 <rect x="6" y="6" width="308" height="238" rx="12" class="box2"/>
 <text x="16" y="29" class="bold">Prototype bottleneck -&gt; Chosen fix</text>
 <rect x="18" y="42" width="284" height="58" rx="8" class="good"/>
@@ -138,9 +138,9 @@ $ echo $?
 <rect x="18" y="108" width="284" height="58" rx="8" class="good"/>
 <text x="28" y="128" class="bold">2. Global lock -&gt; MPSC + work steal</text>
 <text x="28" y="149" class="small t-good">works today · 1 atomic swap/send (Decisions 3–4)</text>
-<rect x="18" y="174" width="284" height="58" rx="8" class="acc"/>
+<rect x="18" y="174" width="284" height="58" rx="8" class="good"/>
 <text x="28" y="194" class="bold">3. Deep copy -&gt; Shared/moved RC</text>
-<text x="28" y="215" class="small t-acc">decided and coming · O(1) handoff (Decision 5)</text>
+<text x="28" y="215" class="small t-good">works today · O(1) handoff (Decision 5)</text>
 </svg>
 <figcaption>Figure 1. Every bottleneck in the early prototype paired directly with an established runtime mechanism.</figcaption>
 </figure>
@@ -254,10 +254,10 @@ ping</code></pre>
 <p><span class="badge b-works">works today</span> Each message node embeds its own queue pointer; producers enqueue with a single atomic exchange and zero mutexes. Small payloads (up to 16 bytes) sit inline in the mailbox without a separate heap allocation, and scheduler backpressure plus <code>mailbox_ceiling</code> cap overload (<a href="hey-actors-mailbox-limits-3.html">Actors 3</a>).</p>
 
 <h2 id="decision-four-finish-the-work-stealing-scheduler" data-doc-purpose="Read the work-stealing decision.">6. Decision 4: Give every core a 4,096-slot work-stealing ring</h2>
-<p><span class="badge b-works">works today</span> Each worker keeps a 1-item LIFO slot for hot ping-pong locality plus a 4,096-slot ring buffer, stealing half a busy worker's queue in one operation and parking cleanly when idle.</p>
+<p><span class="badge b-works">works today</span> Each worker keeps a 1-item LIFO slot for hot ping-pong locality plus a 4,096-slot ring buffer, stealing half a busy worker's queue in one operation and parking cleanly when idle. When you send mail to an idle actor, the sender can also run a short, bounded inline turn right away instead of paying a cross-thread wake-up hop—while still yielding before it can starve neighbors. And to keep misbehaving actors from hogging a thread forever, every turn carries a 30-second hard budget, and stopping an actor gives it a 5-second graceful window to finish before interrupting it.</p>
 
 <h2 id="decision-five-share-immutable-messages-by-reference" data-doc-purpose="Read the immutable message-sharing decision.">7. Decision 5: Share immutable messages by reference instead of deep-copying</h2>
-<p><span class="badge b-decided">decided and coming</span> Because Hey values can't mutate after creation and don't form cycles, marking shared heap containers atomic-RC (and moving uniquely owned values directly) turns sending a 10,000-item list from an O(N) copy into an O(1) pointer handoff, building on Perceus compile-time ownership:</p>
+<p><span class="badge b-works">works today</span> Sending a 10,000-item array or big record shouldn't feel like photocopying a phone book. Because Hey values can't mutate after creation and don't form cycles, Hey now checks ownership at <code>send</code> time: if the sender is the sole owner (reference count 1), Hey hands the container pointer straight over in O(1) with zero copying and zero atomic work. If the sender is still holding a copy too, Hey marks the immutable container shared with atomic reference counting so both actors safely read the exact same memory without copying a single element:</p>
 
 <figure class="fig">
 <div class="dual-svg">
@@ -283,36 +283,36 @@ ping</code></pre>
 
 <svg viewBox="0 0 320 296" role="img" aria-labelledby="ad5t ad5d">
 <title id="ad5t">Zero-copy immutable message sharing and unique-owner move</title>
-<desc id="ad5d">Decision 5 (decided and coming): instead of deep-copying a 10,000-item immutable array in O(N), Perceus moves unique RC == 1 values in O(1) and promotes shared containers to atomic RC so multiple actors read one frozen payload safely.</desc>
+<desc id="ad5d">Decision 5 (works today in v0.99.617a): instead of deep-copying a 10,000-item immutable array in O(N), Hey moves unique single-owner values in O(1) with zero atomic operations and promotes shared containers to atomic reference counting so multiple actors read one frozen payload safely.</desc>
 <rect x="6" y="6" width="308" height="284" rx="12" class="box2"/>
 <text x="16" y="29" class="bold">Decision 5: Zero-Copy Send</text>
-<rect x="172" y="13" width="132" height="22" rx="11" class="acc"/>
-<text x="238" y="28" text-anchor="middle" class="small bold t-acc">decided and coming</text>
+<rect x="202" y="13" width="102" height="22" rx="11" class="good"/>
+<text x="253" y="28" text-anchor="middle" class="small bold t-good">works today</text>
 <rect x="18" y="46" width="284" height="70" rx="8" class="bad"/>
-<text x="28" y="68" class="bold t-bad">Today's fallback: deep copy</text>
-<text x="28" y="90" class="small">10,000-item list copies O(N) elements</text>
-<text x="28" y="108" class="small muted">(tiny &lt;=16 B payloads already inline)</text>
+<text x="28" y="68" class="bold t-bad">Old prototype: deep copy</text>
+<text x="28" y="90" class="small">10,000-item list copied O(N) elements</text>
+<text x="28" y="108" class="small muted">(slow and burned memory on big payloads)</text>
 <rect x="18" y="128" width="284" height="74" rx="8" class="good"/>
-<text x="28" y="150" class="bold">Unique owner (RC == 1): move</text>
-<text x="28" y="172" class="small">Sender drops last reference -&gt; O(1)</text>
-<text x="28" y="191" class="small t-good">pointer handoff with 0 atomic ops</text>
-<rect x="18" y="214" width="284" height="64" rx="8" class="acc"/>
-<text x="28" y="236" class="bold">Shared value (RC &gt; 1): atomic RC</text>
-<text x="28" y="258" class="small t-acc">Immutable &amp; acyclic -&gt; safe O(1) share</text>
+<text x="28" y="150" class="bold">Unique owner (1 ref): direct move</text>
+<text x="28" y="172" class="small">Sender hands off pointer -&gt; O(1)</text>
+<text x="28" y="191" class="small t-good">0 copies · 0 atomic ops</text>
+<rect x="18" y="214" width="284" height="64" rx="8" class="good"/>
+<text x="28" y="236" class="bold">Shared value (&gt;1 ref): atomic share</text>
+<text x="28" y="258" class="small t-good">Immutable &amp; acyclic -&gt; safe O(1) share</text>
 </svg>
 </div>
-<figcaption>Figure 4. Lock-free mailboxes (with small inline payloads) and work stealing run in 0.99.616a today; zero-copy container sharing completes the fifth decision next.</figcaption>
+<figcaption>Figure 4. Lock-free mailboxes, work stealing, bounded inline idle turns, and zero-copy container sharing all run in v0.99.617a today.</figcaption>
 </figure>
 
-<h2 id="where-the-five-decisions-stand" data-doc-purpose="Check the implementation status recorded by this earlier essay.">8. Where do the five decisions stand in 0.99.616a?</h2>
+<h2 id="where-the-five-decisions-stand" data-doc-purpose="Check the implementation status recorded by this earlier essay.">8. Where do the five decisions stand in v0.99.617a?</h2>
 <div class="scroll"><table>
-<thead><tr><th>Decision</th><th>Status in 0.99.616a</th></tr></thead>
+<thead><tr><th>Decision</th><th>Status in v0.99.617a</th></tr></thead>
 <tbody>
-<tr><td>1. Fixed M:N worker pool (including pooled <code>supervise</code> and 64 KB fiber stacks)</td><td><span class="badge b-works">works today</span></td></tr>
-<tr><td>2. Top-of-loop <code>receive</code> + turn-ending <code>await</code></td><td><span class="badge b-works">works today</span></td></tr>
+<tr><td>1. Fixed M:N worker pool (including pooled <code>supervise</code> and 64 KB fiber stacks that reclaim unused pages)</td><td><span class="badge b-works">works today</span></td></tr>
+<tr><td>2. Top-of-loop <code>receive</code> + turn-ending <code>await</code> + 30-second turn budgets &amp; 5-second graceful stop</td><td><span class="badge b-works">works today</span></td></tr>
 <tr><td>3. Intrusive Vyukov MPSC mailbox + small inline payloads + backpressure + <code>mailbox_ceiling</code></td><td><span class="badge b-works">works today</span></td></tr>
-<tr><td>4. Per-core 4,096-slot work-stealing scheduler + cross-worker timer stealing</td><td><span class="badge b-works">works today</span></td></tr>
-<tr><td>5. Zero-copy atomic-RC sharing &amp; unique-owner moves on large container <code>send</code></td><td><span class="badge b-decided">decided and coming</span></td></tr>
+<tr><td>4. Per-core 4,096-slot work-stealing scheduler + cross-worker timer stealing + bounded inline idle turns</td><td><span class="badge b-works">works today</span></td></tr>
+<tr><td>5. Zero-copy atomic-RC sharing &amp; unique-owner moves on large container <code>send</code></td><td><span class="badge b-works">works today</span></td></tr>
 </tbody>
 </table></div>
 
@@ -325,7 +325,7 @@ ping</code></pre>
 
 <h2 id="sources" data-doc-purpose="Inspect the source references and background reading for this page.">10. Sources &amp; active documentation</h2>
 <ul>
-<li><strong>Current reference &amp; scorecards:</strong> <a href="hey-reference-actors-and-failure-4.html">Reference 4: Actors and failure</a>, <a href="hey-actors-million-actors-2.html">Actors 2: How Hey runs a million actors</a>, and the <a href="../hey-bench-scorecard-0.99.616a.html">0.99.616a dual-host scorecard</a> (<a href="../hey-bench-scorecard.html">latest</a>).</li>
+<li><strong>Current reference &amp; scorecards:</strong> <a href="hey-reference-actors-and-failure-4.html">Reference 4: Actors and failure</a>, <a href="hey-actors-million-actors-2.html">Actors 2: How Hey runs a million actors</a>, and the <a href="../hey-bench-scorecard.html">latest benchmark scorecard</a>.</li>
 <li><strong>Primary references:</strong> <a href="https://tokio.rs/tokio/tutorial/spawning">Tokio Spawning (64 B tasks)</a>, <a href="https://www.ponylang.io/faq/runtime/">Pony Runtime FAQ</a>, <a href="https://www.erlang.org/doc/system/eff_guide_processes.html">Erlang Process Sizing</a>, <a href="https://www.1024cores.net/home/lock-free-algorithms/queues/non-intrusive-mpsc-node-based-queue">Dmitry Vyukov's MPSC queue</a>, <a href="http://janvitek.org/pubs/oopsla17a.pdf">ORCA (OOPSLA 2017)</a>, and <a href="https://xnning.github.io/papers/perceus.pdf">Perceus (PLDI 2021)</a>.</li>
 </ul>
 

@@ -88,14 +88,14 @@ footer{margin-top:2.8rem;padding-top:1rem;border-top:1px solid var(--line);color
 <body>
 <nav class="hey-docs-nav" aria-label="Hey documentation"><a href="hey-docs-index.html">← Hey docs index</a><span aria-hidden="true">·</span><a href="hey-guide-start-here-first-steps-1.html">Start here: First steps (Guide 1)</a></nav>
 <main>
-<p class="eyebrow"><a href="index.html">&larr; Articles</a> · Distributed Hey walkthrough</p>
+<p class="eyebrow"><a href="index.html">&larr; Articles</a> · Distributed Hey walkthrough · v0.99.617a</p>
 <h1>Distributed Hey: run one program across two machines—and see how the cluster fits together</h1>
 
 <p class="lede">Your web process receives a burst of uploads. One machine's Central Processing Unit (CPU) fills up while a Linux box under your desk sits idle. You'd like to bring that second machine online over Transport Layer Security (TLS), watch stale addresses fail safely when a node restarts, and see clearly what runs today versus what's coming next. By the end of this walkthrough, you'll have compiled and run two talking Hey binaries yourself. (If you're looking for API tables, jump to <a href="hey-reference-distributed-and-clusters-6.html">Reference 6</a>.)</p>
 
-<div class="summary"><strong>Status at a glance</strong>
-<span class="badge b-works">works today</span> Compile standalone binaries with <code>hey build</code>, connect over Transmission Control Protocol (TCP) or TLS, frame Wire Protocol v2 messages (24-byte CRC32C-checksummed headers) and multiplex concurrent <code>Remote.call</code> requests via <code>DistPeer</code>, exchange immutable structured values via <code>Remote.send</code> and <code>Remote.call</code>, monitor peer crashes, refuse <code>stale_incarnation</code> frames after restarts, and replicate quorum logs via <code>hey_durable_log</code>.<br>
-<span class="badge b-decided">decided and coming</span> Zero-code-change horizontal scaling of ordinary <code>job Name … end</code> declarations across admitted mutual TLS (mTLS) clusters, location-transparent <code>ActorRef</code> proxies, rolling schema upgrades, and graceful <code>Distributed.drain</code>.</div>
+<div class="summary"><strong>Status at a glance (v0.99.617a)</strong>
+<span class="badge b-works">works today</span> Compile standalone binaries with <code>hey build</code>, connect over Transmission Control Protocol (TCP) or TLS, frame Wire Protocol v2 messages (24-byte checksummed headers) and multiplex concurrent <code>Remote.call</code> requests via <code>DistPeer</code>, exchange immutable structured values via <code>Remote.send</code> and <code>Remote.call</code>, monitor peer crashes, refuse <code>stale_incarnation</code> frames after restarts, persist cluster job state through <code>JobsCluster</code>'s durable write-ahead log (WAL) and pluggable quorum adapter, enqueue idempotent partitioned work with <code>Jobs.ensure_enqueued</code> and <code>partition_by</code>, and drain nodes cleanly on <code>SIGTERM</code> via <code>Distributed.drain(15_000)</code>.<br>
+<span class="badge b-decided">decided and coming</span> Location-transparent <code>ActorRef</code> proxies and automatic rolling schema negotiation across mixed-version fleets.</div>
 
 <h2 id="see-a-real-remote-call-in-about-a-minute" data-doc-purpose="Follow the original remote-call demonstration.">1. Can I run a real two-node call on my laptop in 60 seconds?</h2>
 <p>Don't take a diagram's word for it—build and run <code>01_ping_pong.hey</code> from the toolchain's <code>examples/distributed</code> folder right now. You'll compile one native binary, start Node B in the background listening on port 9311, and run Node A to call it:</p>
@@ -268,84 +268,84 @@ B serve event=bye</code></pre>
 <figcaption>Figure 2. Incarnation IDs prevent ghost deliveries after a crash (<span class="badge b-works">works today</span>); <code>DistPeer</code> turns each peer connection into a self-healing, multiplexed actor (<span class="badge b-decided">decided and coming</span>).</figcaption>
 </figure>
 
-<h2 id="durability-is-a-named-promise" data-doc-purpose="Understand the durability promise discussed there.">6. How do quorum logs and fencing epochs stop zombie workers?</h2>
-<p>Writing bytes to a TCP socket doesn't mean they survived a disk crash, and losing heartbeats from Worker 1 doesn't prove Worker 1 stopped running. Hey separates storage durability from bounded Time To Live (TTL) lease authority so split-brain nodes can't double-commit:</p>
+<h2 id="durability-is-a-named-promise" data-doc-purpose="Understand the durability promise discussed there.">6. How do quorum logs, <code>JobsCluster</code>, and fencing epochs stop zombie workers?</h2>
+<p>Writing bytes to a TCP socket doesn't mean they survived a disk crash, and losing heartbeats from Worker 1 doesn't prove Worker 1 stopped running. Hey separates storage durability from bounded Time To Live (TTL) lease authority so split-brain nodes can't double-commit. In v0.99.617a, <code>JobsCluster</code> persists every job enqueue, lease, and commit to a <strong>durable write-ahead log (WAL)</strong> with a <strong>pluggable quorum adapter</strong> (so you can back it with local disk or a majority-replicated log like <code>hey_durable_log</code>). Pair that with <code>Jobs.ensure_enqueued</code> (idempotent enqueue with an explicit key so retries never duplicate work) and <code>partition_by</code> (routing related items like one customer's invoices onto the same ordered partition):</p>
 
 <figure class="fig">
 <svg viewBox="0 0 320 388" role="img" aria-labelledby="dw4t dw4d">
-<title id="dw4t">hey_durable_log quorum replication plus monotonic Job lease fencing</title>
-<desc id="dw4d">Top (works today): hey_durable_log appends locally (local_durable) and replicates across a majority of nodes before returning quorum_durable, fencing stale leaders by term. Bottom (decided and coming): Horizontal Jobs issue {attempt: 1, fencing_epoch: 41} to worker-1; after 15 s timeout, shard leader logs {attempt: 2, epoch: 42} for worker-2 and rejects late epoch 41 writes with stale_fencing_epoch.</desc>
+<title id="dw4t">JobsCluster durable write-ahead log, pluggable quorum adapter, and monotonic lease fencing</title>
+<desc id="dw4d">Top (works today): JobsCluster writes to a durable write-ahead log (WAL) with a pluggable quorum adapter so majority commits return quorum_durable and term numbers fence deposed leaders. Bottom (works today): Cluster jobs issue {attempt: 1, fencing_epoch: 41} to worker-1; after timeout, the coordinator logs {attempt: 2, epoch: 42} for worker-2 and rejects late epoch 41 writes with stale_fencing_epoch, while Jobs.ensure_enqueued deduplicates keys and partition_by keeps keyed items ordered.</desc>
 <defs><marker id="dw4a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="arrowhead"/></marker></defs>
 <rect x="6" y="6" width="308" height="376" rx="12" class="box2"/>
-<text x="16" y="29" class="bold">Quorum + Lease Fencing</text>
+<text x="16" y="29" class="bold">WAL, Quorum &amp; Lease Fencing</text>
 
 <rect x="16" y="46" width="288" height="122" rx="9" class="good"/>
-<text x="26" y="68" class="bold">hey_durable_log quorum</text>
+<text x="26" y="68" class="bold">JobsCluster WAL + quorum</text>
 <rect x="196" y="52" width="96" height="20" rx="10" class="box"/>
 <text x="244" y="66" text-anchor="middle" class="small bold t-good">works today</text>
-<text x="26" y="92" class="small">Majority confirms -&gt; returns quorum_durable</text>
-<text x="26" y="114" class="small">Missing majority -&gt; explicit error (no lie)</text>
+<text x="26" y="92" class="small">Durable write-ahead log + pluggable adapter</text>
+<text x="26" y="114" class="small">Majority confirms -&gt; returns quorum_durable</text>
 <text x="26" y="136" class="small t-good">Term numbers fence deposed log leaders</text>
-<text x="26" y="155" class="small muted">Repairs divergent uncommitted replica tails</text>
+<text x="26" y="155" class="small muted">Replays cleanly after crash &amp; restarts</text>
 
 <path d="M160 168 L160 194" class="accline" marker-end="url(#dw4a)"/>
 
-<rect x="16" y="196" width="288" height="172" rx="9" class="acc"/>
-<text x="26" y="218" class="bold">Horizontal Jobs fencing</text>
-<rect x="166" y="202" width="126" height="20" rx="10" class="box"/>
-<text x="229" y="216" text-anchor="middle" class="small bold t-acc">decided and coming</text>
+<rect x="16" y="196" width="288" height="172" rx="9" class="good"/>
+<text x="26" y="218" class="bold">Fenced &amp; partitioned Jobs</text>
+<rect x="196" y="202" width="96" height="20" rx="10" class="box"/>
+<text x="244" y="216" text-anchor="middle" class="small bold t-good">works today</text>
 <text x="26" y="242" class="mono">1. worker-1 gets {attempt: 1, epoch: 41}</text>
-<text x="26" y="264" class="small">2. Stalls &gt; 15 s Time To Live (TTL)</text>
+<text x="26" y="264" class="small">2. Stalls past lease Time To Live (TTL)</text>
 <text x="26" y="286" class="mono">3. worker-2 gets {attempt: 2, epoch: 42}</text>
 <text x="26" y="308" class="mono t-bad">4. Late worker-1 (41 &lt; 42) -&gt; REJECTED</text>
 <text x="26" y="330" class="small t-good bold">5. worker-2 (epoch: 42) commits receipt</text>
-<text x="26" y="352" class="small muted">Jobs.ensure(key: 'inv-8841') dedupes cluster-wide</text>
+<text x="26" y="352" class="small muted">Jobs.ensure_enqueued + partition_by keep order</text>
 </svg>
-<figcaption>Figure 3. <code>hey_durable_log</code> provides majority-confirmed storage today; horizontal <code>Jobs</code> builds numbered attempt leases and <code>fencing_epoch</code> checks directly on top of it.</figcaption>
+<figcaption>Figure 3. <code>JobsCluster</code> pairs a durable write-ahead log and pluggable quorum adapter with monotonic <code>fencing_epoch</code> checks, <code>Jobs.ensure_enqueued</code> idempotency, and <code>partition_by</code> ordering (<span class="badge b-works">works today</span>).</figcaption>
 </figure>
 
-<h2 id="today-s-friction-and-the-piece-that-removes-it" data-doc-purpose="Read the coordination gap identified by the essay.">7. What still feels manual today—and what removes that friction?</h2>
-<p>The minimal demos in <code>examples/distributed</code> wire sockets directly so you can see every step on screen. While Wire Protocol v2 framing (CRC32C checksums + 64-bit <code>corr_id</code>) and multiplexed <code>DistPeer</code> links already ship today, four cluster ergonomics remain <span class="badge b-decided">decided and coming</span>:</p>
+<h2 id="today-s-friction-and-the-piece-that-removes-it" data-doc-purpose="Read the coordination gap identified by the essay.">7. What ships for cluster operations today—and what's coming next?</h2>
+<p>The minimal demos in <code>examples/distributed</code> wire sockets directly so you can see every step on screen. In v0.99.617a, Wire Protocol v2 framing, multiplexed <code>DistPeer</code> links, <code>JobsCluster</code> durable WAL + pluggable quorum adapters, <code>Jobs.ensure_enqueued</code>, <code>partition_by</code>, and graceful <code>SIGTERM</code> draining with <code>Distributed.drain(15_000)</code> all <span class="badge b-works">works today</span>, while two cluster ergonomics remain <span class="badge b-decided">decided and coming</span>:</p>
 
 <div class="scroll"><table>
-<thead><tr><th>Manual seam in single-link demos</th><th>What removes it next (<span class="badge b-decided">decided and coming</span>)</th></tr></thead><tbody>
-<tr><td><strong>Manual <code>Remote.pid(node, 'inbox')</code> construction</strong></td><td>Location-transparent <code>ActorRef</code> proxies so <code>send actor_ref, msg</code>, <code>Actor.monitor</code>, <code>Actor.link</code>, and <code>Distributed.whereis('coordinator')</code> work unchanged across machines.</td></tr>
-<tr><td><strong>Single-machine <code>job Name … end</code> queues</strong></td><td>64-shard horizontal <code>Jobs</code> claiming batches across all admitted nodes advertising that worker, guarded by 15 s attempt leases and monotonic <code>fencing_epoch</code> tokens.</td></tr>
-<tr><td><strong>Exact build-hash lock during deploys</strong></td><td>Rolling-upgrade handshake (<code>min_schema .. schema</code>) plus graceful <code>Distributed.drain(15_000)</code> on SIGTERM so you can deploy N+1 one machine at a time with zero dropped jobs.</td></tr>
-<tr><td><strong>Ad-hoc per-demo log lines</strong></td><td><code>Distributed.observe()</code> returning one canonical three-plane record: <code>{control, work, observe}</code>.</td></tr>
+<thead><tr><th>Cluster capability</th><th>Status in v0.99.617a</th></tr></thead><tbody>
+<tr><td><strong>Durable cluster job log &amp; quorum adapter</strong></td><td><span class="badge b-works">works today</span> <code>JobsCluster</code> writes every enqueue, lease, and fenced commit to a durable write-ahead log with a pluggable quorum adapter, plus <code>Jobs.ensure_enqueued</code> and <code>partition_by</code>.</td></tr>
+<tr><td><strong>Graceful <code>SIGTERM</code> drain</strong></td><td><span class="badge b-works">works today</span> <code>Distributed.drain(15_000)</code> marks the node draining, releases unstarted leases immediately so peers pick them up without waiting for a timeout, and lets in-flight work finish before exit.</td></tr>
+<tr><td><strong>Location-transparent <code>ActorRef</code> proxies</strong></td><td><span class="badge b-decided">decided and coming</span> Send to remote actors via <code>send actor_ref, msg</code>, <code>Actor.monitor</code>, and <code>Distributed.whereis('coordinator')</code> without manual <code>Remote.pid</code> plumbing.</td></tr>
+<tr><td><strong>Automatic rolling schema upgrades &amp; unified telemetry</strong></td><td><span class="badge b-decided">decided and coming</span> Rolling <code>min_schema .. schema</code> handshake and a single <code>Distributed.observe()</code> three-plane snapshot (<code>{control, work, observe}</code>).</td></tr>
 </tbody></table></div>
 
 <figure class="fig">
 <svg viewBox="0 0 320 342" role="img" aria-labelledby="dw5t dw5d">
-<title id="dw5t">Zero-downtime rolling deploy with Distributed.drain and three-plane telemetry</title>
-<desc id="dw5d">Decided and coming: When SIGTERM hits node worker-eu-2, Distributed.drain(15_000) marks state 'draining' in gossip, releases unstarted Job leases immediately (0 TTL wait), finishes active turns within 15 s, and exposes {control, work, observe} via Distributed.observe() while N and N+1 schema nodes run side by side.</desc>
+<title id="dw5t">Graceful SIGTERM drain with Distributed.drain and upcoming rolling schema upgrades</title>
+<desc id="dw5d">When SIGTERM hits a worker node, Distributed.drain(15_000) (works today) marks state 'draining', releases unstarted Job leases immediately with zero timeout wait, and finishes active turns within 15 seconds. Rolling N to N+1 schema compatibility and unified Distributed.observe() telemetry are decided and coming next.</desc>
 <defs><marker id="dw5a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="arrowhead"/></marker></defs>
 <rect x="6" y="6" width="308" height="330" rx="12" class="box2"/>
 <text x="16" y="29" class="bold">Graceful drain &amp; deploy</text>
-<rect x="174" y="13" width="132" height="22" rx="11" class="acc"/>
-<text x="240" y="28" text-anchor="middle" class="small bold t-acc">decided and coming</text>
+<rect x="202" y="13" width="102" height="22" rx="11" class="good"/>
+<text x="253" y="28" text-anchor="middle" class="small bold t-good">works today</text>
 
-<rect x="16" y="46" width="288" height="66" rx="8" class="warn"/>
+<rect x="16" y="46" width="288" height="72" rx="8" class="good"/>
 <text x="26" y="68" class="bold">1. SIGTERM -&gt; Distributed.drain(15_000)</text>
-<text x="26" y="90" class="small">Gossips state: 'draining' -&gt; peers stop routing</text>
-<text x="26" y="106" class="small t-warn">Releases queued unstarted leases in 0 ms</text>
+<text x="26" y="90" class="small">Marks node 'draining' -&gt; peers stop routing</text>
+<text x="26" y="109" class="small t-good">Releases queued unstarted leases right away</text>
 
-<path d="M160 112 L160 136" class="line" marker-end="url(#dw5a)"/>
+<path d="M160 118 L160 140" class="line" marker-end="url(#dw5a)"/>
 
-<rect x="16" y="138" width="288" height="66" rx="8" class="good"/>
-<text x="26" y="160" class="bold">2. Finish active turns + roll N -&gt; N+1</text>
-<text x="26" y="182" class="mono">compat: {min_schema: 4, schema: 5}</text>
-<text x="26" y="198" class="small t-good">Old &amp; new binaries coexist during rollout</text>
+<rect x="16" y="142" width="288" height="68" rx="8" class="good"/>
+<text x="26" y="164" class="bold">2. Finish active work cleanly</text>
+<text x="26" y="185" class="small">In-flight Jobs commit to WAL before exit</text>
+<text x="26" y="202" class="small t-good">Zero dropped work during deploys (works today)</text>
 
-<path d="M160 204 L160 228" class="line" marker-end="url(#dw5a)"/>
+<path d="M160 210 L160 232" class="line" marker-end="url(#dw5a)"/>
 
-<rect x="16" y="230" width="288" height="92" rx="8" class="acc"/>
-<text x="26" y="252" class="bold">3. Distributed.observe() (L-ACT-09)</text>
-<text x="26" y="274" class="mono">control: {nodes, links, shard_leaders}</text>
-<text x="26" y="293" class="mono">work:    {actors, jobs_leased, retries}</text>
-<text x="26" y="312" class="mono">observe: {rtt_ns, lease_fences_rejected}</text>
+<rect x="16" y="234" width="288" height="88" rx="8" class="acc"/>
+<text x="26" y="256" class="bold">3. Coming next: rolling schema + observe</text>
+<text x="26" y="278" class="mono">compat: {min_schema: 4, schema: 5}</text>
+<text x="26" y="297" class="mono">Distributed.observe() -&gt; {control, work}</text>
+<text x="26" y="314" class="small t-acc">decided and coming</text>
 </svg>
-<figcaption>Figure 4. Graceful draining and rolling schema checks let you upgrade machines one by one without waiting out 15-second lease timeouts (<span class="badge b-decided">decided and coming</span>).</figcaption>
+<figcaption>Figure 4. Graceful <code>SIGTERM</code> draining with <code>Distributed.drain(15_000)</code> ships in v0.99.617a (<span class="badge b-works">works today</span>); automatic rolling schema negotiation and unified three-plane telemetry are <span class="badge b-decided">decided and coming</span>.</figcaption>
 </figure>
 
 <h2 id="hey-starts-from-unusually-good-distributed-assumptions" data-doc-purpose="Read the assumptions supporting the earlier distributed design.">8. Why do Hey's local rules make multi-machine scaling cleaner?</h2>

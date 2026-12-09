@@ -6,14 +6,14 @@
 <meta name="article-date" content="2026-12">
 <meta name="hey-docs-group" content="compiler">
 <meta name="hey-docs-title" content="Building the compiler from C">
-<meta name="hey-docs-purpose" content="See how a bare machine builds Hey's self-hosted Pure-IR compiler from a 1,031-line C11 driver, a 5.8 MiB verified-MIR C seed, and the modular 7-member ThinLTO libhey_rt.a runtime.">
+<meta name="hey-docs-purpose" content="See how a bare machine builds Hey's self-hosted Pure-IR compiler from a Pure-C11 bootstrap driver, a verified-MIR C seed, the pure-Hey CLI driver, and hey build-self.">
 <meta name="hey-docs-rank" content="25">
 <meta name="article-bucket" content="compiler">
 <meta name="article-index-rank" content="07">
-<meta name="article-index-desc" content="How a bare machine builds its first Hey compiler: 1,031-line Pure-C11 bootstrap.c, a 5.8 MiB C seed emitted from verified MIR by HeyMirC.hey, modular 7-member ThinLTO libhey_rt.a, 0 Ruby files in tools/, and the stage2 == stage3 fixed-point proof.">
+<meta name="article-index-desc" content="How a bare machine builds its first Hey compiler in 0.99.617a: Pure-C11 bootstrap.c, a verified-MIR C seed, the pure-Hey CLI driver that retired ~6,000 lines of C and ~1,250 lines of shell, hey build-self, and the stage2 == stage3 fixed-point proof.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="description" content="How Hey 0.99.616a bootstraps its self-hosted compiler from a 1,031-line Pure-C11 bootstrap.c driver and a 5.8 MiB C seed emitted by HeyMirC.hey, with a modular 7-member ThinLTO libhey_rt.a runtime and 0 Ruby files in tools/.">
-<meta name="article-desc" content="Hey's compiler is written in Hey, so a fresh machine needs a first compiler. In 0.99.616a, one C11 command compiles bootstrap.c, unpacks a 5.8 MiB verified-MIR C seed in memory, builds the modular 7-member libhey_rt.a + native LLVM compiler with 0 Ruby files in tools/, and verifies stage2 == stage3.">
+<meta name="description" content="How Hey 0.99.617a bootstraps its self-hosted compiler from Pure-C11 bootstrap.c and a verified-MIR C seed, hands daily builds to the pure-Hey driver (retiring ~6,000 lines of C and ~1,250 lines of shell) and hey build-self, and proves stage2 == stage3.">
+<meta name="article-desc" content="Hey's compiler and CLI driver are both written in Hey. In 0.99.617a, one C11 command compiles bootstrap.c, unpacks the verified-MIR C seed in memory, builds the native LLVM compiler and pure-Hey driver (retiring ~6,000 lines of C and ~1,250 lines of shell), and verifies stage2 == stage3; once built, hey build-self handles routine rebuilds.">
 <title>Building Hey's Compiler from C</title>
 <style>
 :root,:root[data-theme="light"]{
@@ -102,7 +102,7 @@ footer{margin-top:3rem;padding-top:1rem;border-top:1px solid var(--line);font-si
 <header>
   <p class="eyebrow"><a href="index.html">← Articles</a> · Compiler self-hosting &amp; C11 seed</p>
   <h1>How does a bare machine build its first Hey compiler from one C11 command?</h1>
-  <p><strong>Pure-C11 <code>bootstrap.c</code> + <code>HeyMirC</code> seed + modular 7-member <code>libhey_rt.a</code>:</strong> <span class="pill good">works today</span></p>
+  <p><strong>Pure-C11 <code>bootstrap.c</code> + verified-MIR C seed + pure-Hey driver &amp; <code>hey build-self</code>:</strong> <span class="pill good">works today</span></p>
   <p class="lede">You clone the Hey repository onto a fresh Mac or Linux machine. You don't have Hey installed yet, and you don't want to install Ruby, Python, GNU Make, or even command-line <code>xz</code> or <code>tar</code>. Because Hey's compiler is written in Hey, where does that very first compiler come from?</p>
 </header>
 
@@ -115,7 +115,8 @@ footer{margin-top:3rem;padding-top:1rem;border-top:1px solid var(--line);font-si
 <section class="tldr good">
   <h2 id="short-version" data-doc-purpose="See how Hey bootstraps from C11 with zero Stage-0 compiler, zero Ruby tools, and a modular 7-member runtime.">At a glance: how a bare machine builds Hey</h2>
   <ul>
-    <li><strong>One Pure-C11 entrypoint &amp; pure-Hey toolchain (<span class="pill good">works today</span>):</strong> <code>bootstrap.c</code> (1,031 lines) runs with zero Ruby, Python, Make, shell, <code>xz</code>, or <code>tar</code> subprocesses, and <code>tools/</code> has zero Ruby scripts left.</li>
+    <li><strong>One Pure-C11 entrypoint &amp; pure-Hey CLI driver (<span class="pill good">works today</span>):</strong> <code>bootstrap.c</code> runs with zero Ruby, Python, Make, shell, <code>xz</code>, or <code>tar</code> subprocesses. In <strong>0.99.617a</strong>, the pure-Hey driver retired <strong>~6,000 lines of C</strong> and <strong>~1,250 lines of shell scripts</strong>, leaving zero Ruby scripts and zero wrapper shell glue in daily builds.</li>
+    <li><strong>One-command self-rebuilds with <code>hey build-self</code> (<span class="pill good">works today</span>):</strong> Once you have a working <code>bin/hey</code>, you don't need to drop back to <code>bootstrap.c</code> for everyday compiler work — run <code>hey build-self</code> to rebuild the compiler, runtime archive, and driver straight from Hey source.</li>
     <li><strong>One verified MIR, two mechanical printers (<span class="pill good">works today</span>):</strong> <code>stdlib/HeyMirC.hey</code> (2,086 lines) and <code>stdlib/HeyMirLlvm.hey</code> (5,953 lines) read the exact same <code>HeyMirVerify.hey</code>-checked Mid-Level Intermediate Representation (MIR) records (<a href="hey-compiler-from-source-to-native-1.html#short">Compiler 1</a>).</li>
     <li><strong>A 5.8 MiB two-unit committed seed (<span class="pill good">works today</span>):</strong> <code>seed/hey_selfc_pipeline.c.tar.xz</code> (4.5 MiB compressed, 50.2 MB C) and <code>seed/hey_resolve.c.tar.xz</code> (1.3 MiB compressed, 14.9 MB C), compressed by pure-Hey <code>stdlib:Xz</code> under the <code>c-portable</code> Application Binary Interface (ABI) profile.</li>
     <li><strong>Small binaries from a modular 7-member runtime (<span class="pill good">works today</span>):</strong> Splitting <code>libhey_rt.a</code> into seven independent members lets the linker pull in only what your program uses — keeping a release hello-world binary at 72 KB on macOS arm64 (912 bytes of static uninitialized data, zero Homebrew OpenSSL) and 61.9 KB on Linux x86-64.</li>
@@ -134,7 +135,7 @@ footer{margin-top:3rem;padding-top:1rem;border-top:1px solid var(--line);font-si
 <figure>
   <svg viewBox="0 0 320 404" role="img" aria-labelledby="f1t f1d">
     <title id="f1t">One verified MIR graph feeds both HeyMirLlvm and HeyMirC</title>
-    <desc id="f1d">Vertical flow (works today in 0.99.616a): 1 Hey source lowers through Stages 1-7 to Physical + Ownership MIR; 2 Mandatory HeyMirVerify checks 8 SSA/borrow/Perceus invariants; 3 Forks cleanly into HeyMirLlvm (user programs + ORC LLJIT REPL + Stage 2/3 compiler) and HeyMirC c-portable (5.8 MiB seed/*.c.tar.xz). Bottom box shows the retired Stage-0 C compiler crossed out.</desc>
+    <desc id="f1d">Vertical flow (works today in 0.99.617a): 1 Hey source lowers through Stages 1-7 to Physical + Ownership MIR; 2 Mandatory HeyMirVerify checks 8 SSA/borrow/Perceus invariants; 3 Forks cleanly into HeyMirLlvm (user programs, pure-Hey driver, JIT REPL, and Stage 2/3 compiler) and HeyMirC c-portable (committed C seed). Bottom box shows the retired Stage-0 C compiler and legacy C/shell driver glue crossed out.</desc>
     <defs><marker id="ab1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" style="fill:var(--mid)"/></marker></defs>
 
     <rect x="8" y="8" width="304" height="62" rx="9" class="box"/>
@@ -187,12 +188,12 @@ footer{margin-top:3rem;padding-top:1rem;border-top:1px solid var(--line);font-si
 </div>
 
 <h2 id="the-seed-builds-the-compiler-and-the-compiler-must-rebuild-itself-byte-for-byte" data-doc-purpose="Follow bootstrap.c from the 5.8 MiB C seed through Stage 1, Stage 2, and the Stage 3 fixed-point check.">What happens step by step when you run <code>./bootstrap</code>?</h2>
-<p>When you run <code>./bootstrap</code> on a clean checkout, you don't touch a single shell or Ruby script (<code>tools/</code> holds zero Ruby files). Follow the exact chain executed by <code>bootstrap.c</code>, the C Command-Line Interface (CLI) driver, and <code>tools/hey_bootstrap.hey</code>:</p>
+<p>When you run <code>./bootstrap</code> on a clean checkout, you don't touch a single shell or Ruby script — and in <strong>0.99.617a</strong>, the pure-Hey command-line driver itself replaced roughly 6,000 lines of C and 1,250 lines of shell wrappers. After that first bootstrap completes, routine compiler rebuilds take one command: <code>hey build-self</code>. Follow the exact chain executed by <code>bootstrap.c</code> and <code>tools/hey_bootstrap.hey</code>:</p>
 
 <figure>
   <svg viewBox="0 0 320 434" role="img" aria-labelledby="f2t f2d">
     <title id="f2t">Pure-C11 bootstrap.c seed unpack, Stage 1-3 self-compile, and fixed-point check</title>
-    <desc id="f2d">Four vertical steps in 0.99.616a (works today): 1 bootstrap.c builds the modular 7-member ThinLTO libhey_rt.a archive and C CLI driver hey-compile, then unpacks 5.8 MiB seed/*.c.tar.xz in memory via hey_xz_boot.h; 2 Parallel cc -std=c11 -O2 builds hey-selfc-pipeline-seed + hey-resolve-seed; 3 Seed compiles tools/hey_bootstrap.hey and builds Stage 1 -&gt; Stage 2 via LLVM; 4 Stage 2 rebuilds Stage 3 and verifies byte-identical stage2 == stage3.</desc>
+    <desc id="f2d">Four vertical steps in 0.99.617a (works today): 1 bootstrap.c builds the modular 7-member ThinLTO libhey_rt.a archive and unpacks the committed C seed in memory via hey_xz_boot.h; 2 Parallel cc -std=c11 -O2 builds the seed compiler; 3 Seed compiles tools/hey_bootstrap.hey, the pure-Hey CLI driver, and Stage 1 -&gt; Stage 2 via LLVM; 4 Stage 2 rebuilds Stage 3 and verifies byte-identical stage2 == stage3 (after which hey build-self handles routine rebuilds).</desc>
     <defs><marker id="ab2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" style="fill:var(--mid)"/></marker></defs>
 
     <rect x="8" y="8" width="304" height="90" rx="9" class="c"/>
@@ -228,7 +229,7 @@ footer{margin-top:3rem;padding-top:1rem;border-top:1px solid var(--line);font-si
 
 <h2 id="is-the-runtime-c-yes" data-doc-purpose="Understand what moved from the retired C monolith into pure-Hey stdlib modules and how the modular 7-member ThinLTO libhey_rt.a runtime shrinks binaries.">Is the runtime still a big C monolith? No — pure-Hey stdlib over a modular 7-member archive (<code>libhey_rt.a</code>)</h2>
 <p>Suppose you compile a small Hey CLI that parses JSON or prints a greeting. Earlier releases linked a sprawling C monolith — duplicate stdlib wrappers, a 5,950-line <code>hey_compress.c</code>, C package glue, and a 12,100-line C Abstract Syntax Tree (AST) interpreter pinning 371 boxed <code>HeyValue</code> shims — and even after splitting into source units, one monolithic runtime object still dragged 1.58 MB of static tables into a hello-world binary.</p>
-<p>Now, pure-Hey <code>stdlib/*.hey</code> modules carry the high-level code while C owns a modular 7-member Thin Link-Time Optimization (ThinLTO) archive (<code>libhey_rt.a</code>): <code>core</code>, <code>containers</code>, <code>bigint</code>, <code>io_fs_proc</code>, <code>actors_jobs</code>, <code>net_web</code>, and <code>tls_crypto</code>. Each member registers lazily on demand, so unused subsystems drop out at link time. A release build of <code>examples/hello.hey</code> shrinks from 193.5 KB down to <strong>72 KB</strong> on macOS arm64 (with 912 bytes of static uninitialized data and only Apple's system library linked) and <strong>61.9 KB</strong> on Linux x86-64. Desktop macOS, iOS, and tvOS all link Apple's native Network framework and CommonCrypto automatically (zero Homebrew OpenSSL), while the interactive <code>hey -i</code> REPL uses an in-process LLVM JIT linked only into the REPL binary<sup><a href="#n6">6</a></sup>:</p>
+<p>Now, pure-Hey <code>stdlib/*.hey</code> modules and the pure-Hey CLI driver carry both the high-level library code and the toolchain orchestration — retiring ~6,000 lines of C driver code, ~1,250 lines of shell scripts, and even moving <code>BigInt</code> and HTTP parser helpers into pure Hey in <strong>0.99.617a</strong>. C owns only the modular 7-member Thin Link-Time Optimization (ThinLTO) runtime archive (<code>libhey_rt.a</code>): <code>core</code>, <code>containers</code>, <code>bigint</code>, <code>io_fs_proc</code>, <code>actors_jobs</code>, <code>net_web</code>, and <code>tls_crypto</code>. Each member registers lazily on demand, so unused subsystems drop out at link time. A release build of <code>examples/hello.hey</code> shrinks from 193.5 KB down to <strong>72 KB</strong> on macOS arm64 (with 912 bytes of static uninitialized data and only Apple's system library linked) and <strong>61.9 KB</strong> on Linux x86-64. Desktop macOS, iOS, and tvOS all link Apple's native Network framework and CommonCrypto automatically (zero Homebrew OpenSSL), Linux loads OpenSSL at runtime with zero <code>libssl-dev</code> header requirement, Windows uses native TLS, and the interactive <code>hey -i</code> REPL uses an in-process LLVM JIT linked only into the REPL binary<sup><a href="#n6">6</a>, <a href="#n7">7</a></sup>:</p>
 
 <figure>
   <div class="dual-svg">
@@ -257,17 +258,17 @@ footer{margin-top:3rem;padding-top:1rem;border-top:1px solid var(--line);font-si
     </svg>
 
     <svg viewBox="0 0 320 392" role="img" aria-labelledby="fpal-new-t fpal-new-d">
-      <title id="fpal-new-t">0.99.616a pure-Hey stdlib over modular 7-member ThinLTO libhey_rt.a</title>
-      <desc id="fpal-new-d">0.99.616a boundary (works today): pure-Hey stdlib/*.hey and ORC LLJIT hey -i REPL lower through MIR-SSA to LLVM SSA, linking only reached members of the 7-member ThinLTO libhey_rt.a archive (core, containers, bigint, io_fs_proc, actors_jobs, net_web, tls_crypto) with lazy BSS init (72 KB macOS / 912 B __bss; 61.9 KB Linux ELF) and zero-OpenSSL Apple Network.framework TLS.</desc>
+      <title id="fpal-new-t">0.99.617a pure-Hey stdlib and CLI driver over modular 7-member ThinLTO libhey_rt.a</title>
+      <desc id="fpal-new-d">0.99.617a boundary (works today): pure-Hey stdlib/*.hey, pure-Hey CLI driver (retiring ~6,000 lines of C and ~1,250 lines of shell), and JIT REPL lower through MIR-SSA to LLVM SSA, linking only reached members of the 7-member ThinLTO libhey_rt.a archive with lazy BSS init (72 KB macOS / 61.9 KB Linux), Apple native TLS, Linux runtime OpenSSL, and native Windows TLS.</desc>
       <rect x="6" y="6" width="308" height="380" rx="12" class="llvm"/>
-      <text x="18" y="29" class="b">0.99.616a: Pure Hey + 7-Member RT</text>
+      <text x="18" y="29" class="b">0.99.617a: Pure Hey + 7-Member RT</text>
       <text x="18" y="49" class="xs b">works today · ThinLTO libhey_rt.a</text>
 
       <rect x="16" y="64" width="288" height="96" rx="8" class="mir"/>
-      <text x="26" y="87" class="b">Pure-Hey stdlib/*.hey + ORC LLJIT</text>
-      <text x="26" y="109" class="m">Compress, Json, Web, Http, Jobs,</text>
-      <text x="26" y="129" class="m">Packages, Text, Bytes, Map, Bits</text>
-      <text x="26" y="149" class="xs">0 Ruby in tools/ · MIR-SSA -&gt; LLVM</text>
+      <text x="26" y="87" class="b">Pure-Hey stdlib, Driver &amp; JIT</text>
+      <text x="26" y="109" class="m">BigInt, Http, Compress, Json, Web,</text>
+      <text x="26" y="129" class="m">hey CLI driver &amp; hey build-self</text>
+      <text x="26" y="149" class="xs">-6k C · -1.25k shell · 0 Ruby</text>
 
       <line x1="160" y1="160" x2="160" y2="184" class="ln"/>
 
@@ -361,7 +362,7 @@ footer{margin-top:3rem;padding-top:1rem;border-top:1px solid var(--line);font-si
   <table>
     <thead><tr><th>Compiler</th><th>Committed Seed</th><th>Checked-In Size</th><th>Verification Gate</th></tr></thead>
     <tbody>
-      <tr><td><strong>Hey (0.99.616a)</strong></td><td>2 C11 archives from verified MIR + <code>bootstrap.c</code></td><td><strong>5.8 MiB</strong> (65.1 MB raw C)</td><td><code>stage2 == stage3</code> SHA-256</td></tr>
+      <tr><td><strong>Hey (0.99.617a)</strong></td><td>2 C11 archives from verified MIR + <code>bootstrap.c</code></td><td><strong>5.8 MiB</strong> (65.1 MB raw C)</td><td><code>stage2 == stage3</code> SHA-256 + <code>hey build-self</code></td></tr>
       <tr><td>Lean 4</td><td>Generated C for compiler, stdlib &amp; Lake</td><td>~654 MB (2,630 files)</td><td><code>stage3 == stage2</code></td></tr>
       <tr><td>Zig</td><td><code>zig1.wasm.zst</code> + <code>wasm2c</code> C interpreter</td><td>~637 KB (<code>.zst</code>)</td><td><code>zig4 == zig3</code></td></tr>
       <tr><td>Nim</td><td><code>csources_v2</code> per-OS/CPU C snapshots</td><td>~32.7 MB/target (1.87 GB repo)</td><td>Fixed-point rebuild</td></tr>
@@ -393,6 +394,7 @@ footer{margin-top:3rem;padding-top:1rem;border-top:1px solid var(--line);font-si
     <li id="n4">Zero-bridge <code>stdlib/HeyMirC.hey</code> verified-MIR C emitter and removal of Stage-0 C compiler files in release 608a: <code>4d905b</code>, <code>c91089</code>.</li>
     <li id="n5">Pure-Hey <code>stdlib/*.hey</code> over cached ThinLTO OS PAL bitcode and C-interpreter retirement in release 610a; Pure-C11 <code>bootstrap.c</code>, modular C11 runtime, and 2-unit 0.99.613a seed: <code>f92d7cc59</code>.</li>
     <li id="n6">Modular 7-member ThinLTO <code>libhey_rt.a</code> archive using <code>__attribute__((constructor))</code> registration and lazy <code>__bss</code> heap init (<code>examples/hello.hey --release</code>: 72 KB macOS arm64 / 912 B static <code>__bss</code>, 1,817&times; smaller than 1.58 MB; 63,408 B / 61.9 KB Linux x86-64 ELF), desktop macOS Apple Network framework + CommonCrypto with Mach-O <code>LC_LINKER_OPTION</code> auto-linking in <code>runtime/pal_net_tls.c</code>, LLVM 23.1.6 ORC LLJIT REPL via <code>runtime/pal_jit.c</code> (linked only into <code>build/hey-repl</code>), 0 Ruby files left in <code>tools/</code>, and 5.8 MiB 0.99.616a seed: <code>fe191d7d4</code>.</li>
+    <li id="n7">0.99.617a (tag <code>v0.99.617a</code>, commit <code>712bf6b4d</code>): pure-Hey CLI driver retiring ~6,000 lines of C and ~1,250 lines of shell wrappers, <code>hey build-self</code> for routine self-rebuilds, pure-Hey <code>BigInt</code> and <code>Http</code> parser helpers, refreshed <code>0.99.617a</code> fixpoint bootstrap seed, Linux runtime OpenSSL loading, and native Windows TLS.</li>
   </ol>
 </section>
 </main>

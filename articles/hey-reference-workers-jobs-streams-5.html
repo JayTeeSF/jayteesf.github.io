@@ -102,7 +102,7 @@ sup>a[href^="#n"]{text-decoration:none;font-size:.75em;padding:0 .1em}
 <body>
 <nav class="hey-docs-nav" aria-label="Hey documentation"><a href="hey-docs-index.html">← Hey docs index</a><span aria-hidden="true">·</span><a href="hey-guide-start-here-first-steps-1.html">Start here: First steps (Guide 1)</a></nav>
 <div class="wrap">
-<p class="eyebrow">Reference 5 of 11 · toolchain 0.99.615a</p>
+<p class="eyebrow">Reference 5 of 11 · toolchain v0.99.617a</p>
 <h1>Workers, Jobs and streams: run parallel work without the plumbing</h1>
 
 <nav class="youarehere" aria-label="Where this page sits in the Hey documentation">
@@ -118,7 +118,7 @@ sup>a[href^="#n"]{text-decoration:none;font-size:.75em;padding:0 .1em}
 <p class="lede">You want to resize a thousand uploaded images, parse a multi-megabyte Comma-Separated Values (CSV) file, or send a welcome email that mustn't go out twice—without stalling your web server. None of those tasks needs long-lived private state, so spawning an actor just to wrap a function is extra ceremony. Hey gives you three stateless tools instead: <strong>worker pools</strong> (plus one-line <code>Workers.map_parallel</code>) for fast parallel fan-out, <strong>Jobs</strong> when you need receipts, retries, and dead letters, and <strong>streams</strong> for ordered <code>.map</code> and <code>.filter</code> chains.</p>
 
 <div class="summary"><strong>Your first parallel win in 14 lines</strong>
-<code>Workers.map_parallel</code>, <code>worker</code> + <code>workers(...)</code>, <code>job Name … end</code>, <code>Jobs.ensure</code>, <code>Jobs.lookup</code>, <code>Jobs.define</code>, retries, backoff, idempotency keys, dead letters, local journals, and parallel streams all <span class="badge b-works">works today</span> in 0.99.615a. Every queue is bounded and pushes back when full instead of eating Random-Access Memory (RAM), a crash inside an attempt fails only that attempt, and the shared M:N pool pairs 10 ms cooperative loop preemption with cross-worker timer stealing so heavy compute items never starve backoff retries or sleeping workers.<sup><a href="#n1">1</a></sup></div>
+<code>Workers.map_parallel</code>, <code>worker</code> + <code>workers(...)</code>, <code>job Name … end</code>, <code>Jobs.ensure</code>, <code>Jobs.ensure_enqueued</code>, <code>Jobs.lookup</code>, <code>Jobs.define</code>, retries, backoff, idempotency keys, <code>partition_by</code>, 5-second graceful-then-interrupt cancellation, dead letters, local journals, and parallel streams all <span class="badge b-works">works today</span> in v0.99.617a. Every queue is bounded and pushes back when full instead of eating memory, a crash inside an attempt fails only that attempt, and the shared worker pool pairs 10 ms cooperative loop preemption with cross-worker timer stealing so heavy compute items never starve backoff retries or sleeping workers.<sup><a href="#n1">1</a></sup></div>
 
 <p class="runlabel">map_parallel_demo.hey</p><pre data-example="runnable" data-file="map_parallel_demo.hey"><code>import &#39;stdlib:Workers&#39;
 
@@ -139,7 +139,7 @@ end</code></pre>
 $ echo $?
 0</code></pre>
 
-<p class="legend">Status chips: <span class="badge b-works">works today</span> compiled and verified on 0.99.615a. <span class="badge b-partly">partly works</span> works with a documented concurrency or speed limit. <span class="badge b-decided">decided and coming</span> ruled for the next release. <span class="badge b-proposed">proposed</span> under design.</p>
+<p class="legend">Status chips: <span class="badge b-works">works today</span> compiled and verified on v0.99.617a. <span class="badge b-partly">partly works</span> works with a documented concurrency or speed limit. <span class="badge b-decided">decided and coming</span> ruled for the next release. <span class="badge b-proposed">proposed</span> under design.</p>
 
 <nav class="toc" aria-label="Contents"><strong>Questions this page answers</strong><ol>
 <li><a href="#choose">Should I pick a function, actor, pool, Job, or stream?</a></li>
@@ -517,10 +517,11 @@ $ echo $?
 <tr><td><code>Jobs.lookup(name)</code></td><td>The live Job handle for <code>name</code>, or <code>nil</code> when absent or stopped.</td></tr>
 <tr><td><code>Jobs.define(name, Worker, …)</code></td><td>Creates a fresh Job pool, failing fast if <code>name</code> is already active (<code>L-LAN-77</code>).</td></tr>
 <tr><td><code>Job.enqueue(msg)</code></td><td>Receipt record: <code>accepted</code>, <code>id</code>, plus <code>duplicate</code> and <code>partition</code> when enabled.</td></tr>
+<tr><td><code>Jobs.ensure_enqueued(job, payload, key: '...', partition_key: '')</code></td><td>Idempotent submission helper: requires a non-empty <code>key:</code> so retries or restarts never double-enqueue the same work, with an optional <code>partition_key:</code> for partitioned Jobs.</td></tr>
 <tr><td><code>Jobs.result(job, receipt, timeout_ms)</code></td><td>Outcome record: <code>ok</code>, <code>status</code> (one of the 6 states), <code>value</code>, <code>error</code>, <code>attempts</code>.</td></tr>
 <tr><td><code>Jobs.require(job, receipt, timeout_ms)</code></td><td>Unwrapped <code>value</code>, or <code>fail</code>s immediately with the Job error.</td></tr>
 <tr><td><code>Jobs.await_all(job, receipts, timeout_ms)</code></td><td>Ordered list of unwrapped values in receipt order.</td></tr>
-<tr><td><code>Jobs.cancel(job, receipt)</code></td><td><code>{kind: 'job_cancel', id, cancelled, status: 'cancel_requested'}</code>.<sup><a href="#n3">3</a></sup></td></tr>
+<tr><td><code>Jobs.cancel(job, receipt)</code></td><td><code>{kind: 'job_cancel', id, cancelled, status: 'cancel_requested'}</code> — cancels queued work immediately and gives in-flight work a 5-second graceful window before interrupting cleanly.<sup><a href="#n3">3</a></sup></td></tr>
 <tr><td><code>Jobs.dead_letters(job)</code></td><td>Exhausted failures, oldest first, with attempt count and last error.<sup><a href="#n3">3</a></sup></td></tr>
 <tr><td><code>Job.status()</code></td><td><code>completed</code>, <code>enqueued</code>, <code>retry_delay_total_ms</code>, <code>idempotent_reuses</code>, <code>partition_count</code>, <code>durable</code>, <code>journal_events</code>, and <code>pool</code>.</td></tr>
 <tr><td><code>Job.stop()</code></td><td>Closes the pool and frees its registered name.</td></tr>
@@ -800,9 +801,11 @@ true
 $ echo $?
 0</code></pre>
 
+<div class="note good"><strong>Want an explicit idempotency guard at every call site? Use <code>Jobs.ensure_enqueued</code> (<span class="badge b-works">works today</span>):</strong><p>When a retryable webhook or checkout handler must never submit the same job twice, call <code>Jobs.ensure_enqueued(Imports, payload, key: 'record-42')</code> (optionally adding <code>partition_key: 'alpha'</code>). Unlike raw <code>.enqueue(...)</code>, <code>Jobs.ensure_enqueued</code> refuses an empty key up front and returns the original receipt if that key is already known—making duplicate-safe submission impossible to forget.</p></div>
+
 <h2 id="more" data-doc-purpose="Find cancellation, partitioning and adaptive scaling policies.">6. How do I cancel queued work, partition by key, or auto-scale?</h2>
-<h3>Cancel an unstarted receipt</h3>
-<p><code>Jobs.cancel(job, receipt)</code> removes work that's still waiting in the queue (and marks <code>cancelled: true</code>); once an attempt has already started, it finishes normally (5-second graceful-then-safepoint-interrupt cancellation is <span class="badge b-decided">decided and coming</span>):</p>
+<h3>Cancel queued or stuck work with a 5-second grace window</h3>
+<p><span class="badge b-works">works today</span> <code>Jobs.cancel(job, receipt)</code> removes work that's still waiting in the queue right away (marking <code>cancelled: true</code>). If an attempt is already running, Hey asks it to stop gracefully and gives it a 5-second window to finish cleanly—if it's still stuck after 5 seconds, Hey interrupts it at the next safe point so one runaway item can't wedge your pool or hang a shutdown:</p>
 <p class="runlabel">job_cancel.hey</p><pre data-example="runnable" data-file="job_cancel.hey"><code>import &#39;stdlib:Jobs&#39;
 
 worker Slow(n)
@@ -828,7 +831,7 @@ $ echo $?
 0</code></pre>
 
 <h3>Serialize per customer or tenant with <code>partition_by</code></h3>
-<p>Pass <code>partition_by: KeyFn</code> and <code>partitions: N</code> so two items for <code>'alpha'</code> never overlap in flight while <code>'beta'</code> runs concurrently alongside them: <span class="badge b-works">works today</span></p>
+<p>Pass <code>partition_by: KeyFn</code> and <code>partitions: N</code> so two items for <code>'alpha'</code> never overlap in flight while <code>'beta'</code> runs concurrently alongside them. The exact same partitioning key rule works both on a single-host Job and across a multi-node <code>JobsCluster</code>: <span class="badge b-works">works today</span></p>
 <p class="runlabel">jobs_partitioned.hey</p><pre data-example="runnable" data-file="jobs_partitioned.hey"><code>import &#39;stdlib:Jobs&#39;
 
 fn ByCustomer(message)
@@ -1136,14 +1139,14 @@ true
 true
 $ echo $?
 0</code></pre>
-<div class="note"><p><strong>Single disk vs multi-machine quorum:</strong> <code>journal_path</code> survives a process crash on one host, not a dead disk. For replicated quorum durability and leader fencing across machines, <code>hey_durable_log</code> (<span class="badge b-works">works today</span> as a package) provides the storage foundation that clustered Jobs plug into next.</p></div>
+<div class="note"><p><strong>Single disk vs multi-machine quorum:</strong> <code>journal_path</code> survives a process crash on one host, not a dead disk. For multi-node durability and leader fencing across machines, <code>JobsCluster</code> (<span class="badge b-works">works today</span>) ships its own durable write-ahead log and a pluggable quorum log adapter that connects directly to <code>hey_durable_log</code>.</p></div>
 
 <h2 id="across" data-doc-purpose="Distinguish local work from cross-machine coordination.">10. How do Jobs scale across machines?</h2>
-<p>Today, <code>stdlib:JobsRemote</code> (<span class="badge b-works">works today</span> as a single-peer adapter) forwards items to a named Job on one configured peer, returning <code>outcome_unknown</code> on a dropped reply. For full horizontal scaling—where your unchanged <code>job Resize … end</code> block spreads work across admitted cluster nodes using <code>hey_durable_log</code> shards, numbered attempt leases, heartbeat renewals, and monotonic <code>fencing_epoch</code> tokens that block split-brain zombie writes (<span class="badge b-decided">decided and coming</span>, with no separate <code>Jobs.cluster</code> Application Programming Interface, API)—head to <a href="hey-reference-distributed-and-clusters-6.html">Reference 6: Distributed Hey and clusters</a>.</p>
+<p>Today, you have two building blocks that <span class="badge b-works">works today</span>: <code>stdlib:JobsRemote</code> forwards items to a named Job on a configured peer (returning <code>outcome_unknown</code> on a dropped reply), and <code>stdlib:JobsCluster</code> spreads leased, fenced, partitioned work across nodes backed by a durable write-ahead log or a pluggable quorum log like <code>hey_durable_log</code>—paired with <code>Jobs.ensure_enqueued</code> and graceful <code>SIGTERM</code> drain. Automatic zero-code-change cluster promotion of plain <code>job Resize … end</code> blocks across admitted nodes is <span class="badge b-decided">decided and coming</span>. Head to <a href="hey-reference-distributed-and-clusters-6.html">Reference 6: Distributed Hey and clusters</a> for the full picture.</p>
 
 <h2 id="sources" data-doc-purpose="Inspect the source references and background reading for this page.">11. Where do these measurements come from?</h2>
 <ul>
-<li>Every <span class="badge b-works">works today</span> snippet on this page is compiled and verified against hey 0.99.615a by <code>doc_examples_check.rb</code>.</li>
+<li>Every <span class="badge b-works">works today</span> snippet on this page is compiled and verified against Hey v0.99.617a by <code>doc_examples_check.rb</code>.</li>
 <li>Relative tool handoff costs in Section 1 come from <code>tradeoffs.hey</code> (note 5); full quiet-host benchmarks live in <a href="hey-reference-performance-10.html#score">Reference 10</a> and the <a href="../hey-bench-scorecard.html">interactive scorecard</a>.</li>
 </ul>
 <h2 id="read-next" data-doc-purpose="Choose a related guide or reference to read next.">Where should I go next?</h2>

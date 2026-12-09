@@ -85,18 +85,26 @@ actor Account(reply_to)
 end
 </code></pre>
 <p>The same helper can be called by ordinary code, actors, workers, and Jobs.</p>
-<h2 id="supervision-and-failure">Supervision and failure<a class="docs-heading-anchor" href="#supervision-and-failure" aria-label="Link to this section">#</a></h2>
+<h2 id="zero-copy-sends-and-last-use-moves">Zero-copy sends and last-use moves<a class="docs-heading-anchor" href="#zero-copy-sends-and-last-use-moves" aria-label="Link to this section">#</a></h2>
+<p>Sending a large immutable array or record to another actor doesn't deep-copy it.</p>
+<ul>
+<li><strong>Freeze-on-share with atomic reference counting:</strong> When you send an immutable container that you still need in the sender, Hey freezes it onto an atomic reference count and passes the handle straight through the mailbox with zero copying. Both actors read the same memory safely, and neither can mutate the other's view.</li>
+<li><strong>Last-use unique moves:</strong> When the compiler proves you're the sole owner of a value and won't read it again after <code>send</code>, it hands the whole value straight into the mailbox without even bumping a reference count.</li>
+<li><strong>Bounded inline idle turns:</strong> When a target actor is idle and ready to run, the runtime can execute a bounded inline turn without unnecessary context switches, and reclaims idle fiber stacks automatically.</li>
+</ul>
+<p>No raw pointer, borrowed compiler value, or shared mutable application object ever crosses a mailbox boundary.</p>
+<h2 id="supervision-budgets-and-failure">Supervision, budgets, and failure<a class="docs-heading-anchor" href="#supervision-budgets-and-failure" aria-label="Link to this section">#</a></h2>
 <p>Hey fails fast, the Erlang way: a runtime error (or <code>fail</code>) inside an actor ends <strong>that actor only</strong>. Other actors and the program keep running. Nothing catches the error; the actor's relationships decide what happens next.</p>
 <ul>
 <li>The failed actor's exit reason is <code>error: &lt;message&gt;</code>. Its mailbox is released.</li>
 <li>Messages it sent before the failure are delivered.</li>
 <li>A <strong>monitor</strong> on it reports <code>event: exit</code> and that reason.</li>
 <li>A <strong>linked</strong> actor ends with reason <code>linked_exit</code>.</li>
-<li>A <strong>supervisor</strong> is told at once and restarts the child from its start arguments. More than <code>max</code> restarts within 5 seconds ends the supervisor itself with <code>error: supervisor restart limit reached</code>, so its own monitors, links and supervisor see the failure move up a level.</li>
+<li>A <strong>supervisor</strong> is told at once and restarts the child from its start arguments. More than <code>max</code> restarts within 5 seconds ends the supervisor itself with <code>error: supervisor restart limit reached</code>, so its own monitors, links, and supervisor see the failure move up a level.</li>
 </ul>
 <pre><code class="language-hey">actor Parser
   receive text
-    says parse_int(text)       # 'ab' ends this actor, nothing else
+    says Int(text)             # 'ab' ends this actor, nothing else
   end
 end
 
@@ -108,10 +116,16 @@ program
 end
 </code></pre>
 <p>As in Erlang, mail already queued at a child when it fails is released with it, not handed to the restarted child.</p>
-<p>A Job attempt that hits a runtime error fails that attempt with error kind <code>runtime_error</code>; the Job's <code>retries</code> and dead letter apply as for any failed attempt. A runtime error in the main program, outside any actor, request or Job, still ends the process with status 70.</p>
-<p>A Job defined with <code>attempt_timeout_ns:</code> fails an attempt that is still running at its deadline with error <code>timeout</code>, at the attempt's next loop iteration or function call; only that attempt fails.</p>
-<p>An actor whose mailbox passes its ceiling ends with reason <code>budget: mailbox_ceiling</code> and its queued mail is released; senders never see an error. The default ceiling is 1,048,576 queued messages; <code>spawn Worker(args, mailbox_ceiling: 1000)</code> sets a lower one. The actor checks when it takes its mail, so a single turn that never ends lets the mailbox grow until it does.</p>
-<p>Limits: an actor turn that loops forever without an error is not interrupted, and <code>stop</code> waits for the current turn to end. Native calls cannot be interrupted.</p>
+<h3 id="execution-budgets-and-graceful-then-interrupt-stop">Execution budgets and graceful-then-interrupt stop<a class="docs-heading-anchor" href="#execution-budgets-and-graceful-then-interrupt-stop" aria-label="Link to this section">#</a></h3>
+<p>Runaway loops shouldn't wedge a server forever. Hey enforces bounded execution and graceful shutdown across actors, Jobs, and Web handlers:</p>
+<ul>
+<li><strong>Web requests:</strong> Each <code>Web.serve</code> request has a 30-second execution budget by default (<code>HEY_WEB_REQUEST_BUDGET_DEFAULT_MS = 30000</code>). A handler that exceeds its budget unwinds cleanly at the next safepoint without taking down the server.</li>
+<li><strong>Actor turns:</strong> Set <code>HEY_ACTOR_TURN_TIMEOUT_MS</code> to cap any single actor turn; a turn that runs past its budget stops that actor with <code>error: actor turn budget exceeded</code> so its supervisor can restart it.</li>
+<li><strong>Graceful-then-interrupt <code>stop</code>:</strong> Calling <code>stop</code> on an actor gives the active turn a grace period to finish cleanly (5 seconds by default, configurable with <code>HEY_ACTOR_STOP_GRACE_MS</code>). If a pure-Hey loop is still running when the grace window expires, the runtime interrupts it at the next safepoint.</li>
+<li><strong>Jobs:</strong> A Job attempt that hits a runtime error fails with error kind <code>runtime_error</code> (applying <code>retries</code> and dead letters as usual). A Job defined with <code>attempt_timeout_ns:</code> fails an overdue attempt with error <code>timeout</code>, and <code>Jobs.cancel</code> gives active attempts a 5-second grace window (<code>HEY_JOBS_CANCEL_GRACE_MS</code>) before interrupting them at a safepoint.</li>
+<li><strong>Mailbox ceilings:</strong> An actor whose mailbox passes its ceiling ends with reason <code>budget: mailbox_ceiling</code> and its queued mail is released; senders never see an error. The default ceiling is 1,048,576 queued messages; <code>spawn Worker(args, mailbox_ceiling: 1000)</code> sets a lower one.</li>
+</ul>
+<p>Watch out: blocking native C calls cannot be interrupted mid-call — the compiler's <code>L-ACT-37</code> check flags blocking native extensions invoked straight from actor turns or Web handlers so you run them on a bounded worker or Job instead. A runtime error in the main program, outside any actor, request, or Job, still ends the process with status 70.</p>
 <h2 id="when-to-use-an-actor">When to use an actor<a class="docs-heading-anchor" href="#when-to-use-an-actor" aria-label="Link to this section">#</a></h2>
 <p>Use an actor when the concept needs persistent identity or serialized mutable state. Use a function for pure transformation, a worker for replicated stateless work, and Jobs when callers need receipts, retries, cancellation, durability, or metrics.</p>
 </main>

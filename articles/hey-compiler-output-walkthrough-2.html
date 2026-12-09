@@ -6,13 +6,13 @@
 <meta name="article-date" content="2026-12">
 <meta name="hey-docs-group" content="compiler">
 <meta name="hey-docs-title" content="Hey compiler: what captured output says">
-<meta name="hey-docs-purpose" content="Dump live AST, HIR, SSA-MIR, and LLVM IR with hey phase, inspect per-value integer range facts, and see how all 13 module import cases resolve.">
+<meta name="hey-docs-purpose" content="Dump live AST, HIR, SSA-MIR, and LLVM IR with hey phase, time stages with --phase-profile, and inspect fused map upserts, stack promotion, and integer ranges.">
 <meta name="hey-docs-rank" content="10a">
 <meta name="article-bucket" content="compiler">
 <meta name="article-index-rank" content="02">
-<meta name="article-index-desc" content="Dump Hey AST, Tree HIR, verified SSA-MIR, and LLVM IR with hey phase, trace 64-bit integer range promotion, and inspect module import resolution.">
+<meta name="article-index-desc" content="Dump Hey AST, Tree HIR, verified SSA-MIR, and LLVM IR with hey phase, profile passes with --phase-profile, and inspect fused map upserts, scalar/tuple stack promotion, direct small-alloc classes, and integer range promotion.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="description" content="Inspect real Hey compiler output stage by stage: run hey phase to dump admitted AST, Tree HIR, verified SSA-MIR, and LLVM IR, trace exact integer range promotion across overflow, and compare historical bring-up captures with the live pipeline.">
+<meta name="description" content="Inspect real Hey 0.99.617a compiler output stage by stage: run hey phase and --phase-profile, inspect fused single-probe map upserts, scalar/tuple stack promotion, direct small-alloc classes, and trace exact integer range promotion across overflow.">
 <title>What the captured Hey compiler output says</title>
 <style>
 :root{
@@ -115,7 +115,7 @@ $ rm chain.hey
 $ hey phase run chain.mir
 8</code></pre>
 <div class="note good">
-<p><strong>What you'll see:</strong> Even with <code>chain.hey</code> deleted from disk, <code>hey phase run chain.mir</code> verifies the MIR graph in <code>HeyMirVerify.hey</code>, lowers it through <code>HeyMirLlvm.hey</code>, compiles a native binary, and prints <code>8</code>. Nothing downstream ever re-reads your source text — that's how you know <code>chain.mir</code> is self-contained!</p>
+<p><strong>What you'll see:</strong> Even with <code>chain.hey</code> deleted from disk, <code>hey phase run chain.mir</code> verifies the MIR graph in <code>HeyMirVerify.hey</code>, lowers it through <code>HeyMirLlvm.hey</code>, compiles a native binary, and prints <code>8</code>. Nothing downstream ever re-reads your source text — that's how you know <code>chain.mir</code> is self-contained! Want to see how many milliseconds each stage took? Add <code>--phase-profile</code> to <code>hey build</code> or <code>hey check</code> — no environment variables needed.</p>
 </div>
 
 <figure class="fig">
@@ -161,6 +161,12 @@ $ hey phase run chain.mir
   <li><b>5–7 · Physical &amp; Lifetimes</b>Workers, <code>HeyStr</code>, borrows, Perceus &amp; arenas</li>
   <li><b>8 · Verify &amp; LLVM</b><code>HeyMirVerify -&gt; HeyMirLlvm</code> (native codegen)</li>
 </ol>
+<p>In <strong>0.99.617a</strong>, three more MIR-to-LLVM patterns show up directly when you inspect <code>hey phase llvm</code> or time a build with <code>--phase-profile</code>:</p>
+<ul>
+  <li><strong>Fused single-probe map upserts:</strong> A look-up followed by an update on the same map key fuses into a single hash-table probe instead of hashing and probing twice.</li>
+  <li><strong>Scalar and tuple stack promotion:</strong> Short-lived small records and tuples that never escape the current function lower onto stack slots so LLVM promotes their fields straight into CPU registers — zero heap traffic.</li>
+  <li><strong>Direct small-allocation size classes:</strong> When the compiler already knows an object's exact byte size at compile time, LLVM emits a direct call to that fixed size-class allocator instead of computing the size bucket at runtime.</li>
+</ul>
 <p class="note"><strong>How to read the downloadable JSON captures below:</strong> During the stage-by-stage bring-up<sup><a href="#n2">2</a>, <a href="#n4">4</a></sup>, we saved serialized JSON snapshots of each boundary (19/19 HIR cases, 19/19 sealed-block SSA-MIR cases with <code>block_scopes</code> checks, 19/19 source range-fact cases, 18/18 synthetic graph cases, and 24/24 scalar physical-planning cases) so you can click open the raw JSON in your browser without running a build. Where those early snapshots stopped before cross-module HIR projection or LLVM codegen, the live compiler doesn't stop — it runs the complete zero-cruft Pure-IR chain end to end<sup><a href="#n1">1</a></sup>.</p>
 </section>
 
@@ -369,7 +375,7 @@ block 0:
 <section id="notes" aria-labelledby="notes-h">
 <h2 id="notes-h" data-doc-purpose="Follow the commit notes attached to the archived captures and live pipeline.">Notes</h2>
 <ol>
-<li id="n1">Unified eight-stage native pipeline (<code>tools/hey_selfc_pipeline.hey</code>), 13/13 module import and refusal cases, Physical/Ownership/Verify/LLVM lowering, and verified <code>stage2 == stage3</code> self-hosting in release 607a: <code>835943</code>; zero-cruft Pure-IR cutover (<code>TOTAL count=0 budget=0</code>, <code>ExternDef</code> ABI metadata, Perceus O(1) <code>box_retain</code>, straight-line <code>ARRAY_INT</code> range propagation) in 0.99.613a: <code>f92d7cc59</code>; 63-bit tagged SMI in 0.99.614a: <code>a492d0d1b</code>.</li>
+<li id="n1">Unified eight-stage native pipeline (<code>tools/hey_selfc_pipeline.hey</code>), 13/13 module import and refusal cases, Physical/Ownership/Verify/LLVM lowering, and verified <code>stage2 == stage3</code> self-hosting in release 607a: <code>835943</code>; zero-cruft Pure-IR cutover (<code>TOTAL count=0 budget=0</code>, <code>ExternDef</code> ABI metadata, Perceus O(1) <code>box_retain</code>, straight-line <code>ARRAY_INT</code> range propagation) in 0.99.613a: <code>f92d7cc59</code>; 63-bit tagged SMI in 0.99.614a: <code>a492d0d1b</code>; fused single-probe map upserts, scalar/tuple stack promotion (SROA), direct small-alloc classes, and <code>--phase-profile</code> CLI timing in 0.99.617a: <code>712bf6b4d</code>.</li>
 <li id="n2">Direct Hey HIR and scalar Physical MIR stage capture serialized in <code>hey-compiler-output-walkthrough-2-data/native-hir/</code>: <code>1ec3b3</code>.</li>
 <li id="n3">Split-edge <code>block_scopes</code> preservation in <code>HeyIr.hey</code>: <code>6a6576</code>.</li>
 <li id="n4">Earlier SSA-MIR integer range-analysis capture serialized in <code>hey-compiler-output-walkthrough-2-data/native-ir/</code>: <code>2b9343</code>.</li>

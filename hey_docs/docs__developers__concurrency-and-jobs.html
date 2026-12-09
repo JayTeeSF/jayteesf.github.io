@@ -76,21 +76,28 @@ if receipt.accepted
 end
 </code></pre>
 <p>A caller timeout bounds only the wait. It does not silently terminate an already-running handler.</p>
-<h2 id="operational-policy">Operational policy<a class="docs-heading-anchor" href="#operational-policy" aria-label="Link to this section">#</a></h2>
-<p>Jobs may define bounded versions of:</p>
+<h2 id="operational-policy-and-cancellation">Operational policy and cancellation<a class="docs-heading-anchor" href="#operational-policy-and-cancellation" aria-label="Link to this section">#</a></h2>
+<p>Jobs let you declare bounded versions of:</p>
 <ul>
 <li>worker count or adaptive minimum/maximum sizing;</li>
 <li>enqueue capacity and backpressure;</li>
 <li>retained results;</li>
-<li>retries and backoff;</li>
-<li>cancellation requests;</li>
+<li>retries and capped exponential backoff (<code>backoff_ms</code> and <code>max_backoff_ms</code>);</li>
+<li>per-attempt timeouts (<code>attempt_timeout_ns</code>) and graceful-then-interrupt cancellation (<code>HEY_JOBS_CANCEL_GRACE_MS</code>, 5 seconds by default before interrupting runaway Hey loops at a safepoint);</li>
 <li>dead letters;</li>
-<li>idempotency keys;</li>
-<li>durable journals and replay;</li>
+<li>idempotency keys (<code>idempotency_capacity</code>);</li>
+<li>durable journals and replay (<code>journal_path</code>);</li>
 <li>metrics and lifecycle.</li>
 </ul>
-<p>These policies belong to the Job definition rather than ad hoc caller threads.</p>
-<p>Use <code>backoff_ms</code> and <code>max_backoff_ms</code> for delayed retries with capped exponential backoff, <code>result_capacity</code> and <code>idempotency_capacity</code> for bounded retained results and idempotency-key reuse, and <code>Jobs.ensure</code> / <code>Jobs.lookup</code> when standing up or finding named pools across modules. See <a href="docs__developers__workers.html">Workers</a> and <a href="docs__developers__12-actors-and-mailboxes.html">Actors and mailboxes</a>.</p>
+<p>These policies belong to the Job definition rather than ad hoc caller threads. Use <code>Jobs.ensure</code> / <code>Jobs.lookup</code> when standing up or finding named pools across modules. See <a href="docs__developers__workers.html">Workers</a>, <a href="docs__developers__stdlib__jobs.html">Jobs reference</a>, and <a href="docs__developers__12-actors-and-mailboxes.html">Actors and mailboxes</a>.</p>
+<h2 id="distributed-jobs-jobscluster">Distributed Jobs (<code>JobsCluster</code>)<a class="docs-heading-anchor" href="#distributed-jobs-jobscluster" aria-label="Link to this section">#</a></h2>
+<p>When work needs to span multiple processes or survive a coordinator restart, <code>stdlib:JobsCluster</code> adds four reliability building blocks on top of the same Job model:</p>
+<ul>
+<li><strong>Durable write-ahead log (<code>wal_path</code>):</strong> Appends and syncs job state transitions to a JSON Lines log so a restarting coordinator replays unfinished work cleanly.</li>
+<li><strong>Fail-closed quorum replication (<code>quorum_log</code>):</strong> Accepts <code>{append, replay}</code> hooks for replicated storage; if quorum append fails, enqueue rejects fail-closed instead of silently pretending the work is safe.</li>
+<li><strong>Keyed shard ordering (<code>partition_by</code>):</strong> Registers a per-job key extractor so items sharing a business key don't overlap across shards while unrelated keys run in parallel.</li>
+<li><strong>Automatic <code>SIGTERM</code> graceful drain:</strong> <code>Distributed</code> installs a <code>SIGTERM</code> handler by default (<code>handle_sigterm: true</code>, <code>sigterm_drain_ms: 15000</code>) backed by <code>Process.install_sigterm_handler()</code>, stopping new claims and draining active leases before exit.</li>
+</ul>
 <h2 id="streams">Streams<a class="docs-heading-anchor" href="#streams" aria-label="Link to this section">#</a></h2>
 <p>Streams provide explicit bounded transforms over worker/Job execution:</p>
 <pre><code class="language-hey">import 'stdlib:Files'
@@ -128,6 +135,10 @@ let records = Files.lines(path)
 <tr>
 <td>Receipts, retries, durability, metrics</td>
 <td>Job</td>
+</tr>
+<tr>
+<td>Multi-node WAL, quorum, and <code>SIGTERM</code> drain</td>
+<td><code>JobsCluster</code></td>
 </tr>
 <tr>
 <td>Bounded transform chain</td>

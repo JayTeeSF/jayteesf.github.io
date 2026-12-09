@@ -149,14 +149,14 @@ end
 <li><code>error</code>: failure/cancellation reason;</li>
 <li><code>attempts</code>: handler attempts made.</li>
 </ul>
-<p>A caller timeout does not currently terminate an arbitrary native handler. Ownership-safe compiler checkpoints remain a later reliability milestone.</p>
+<p>A caller timeout bounds only the caller's wait. Use <code>attempt_timeout_ns:</code> on the Job definition to cap an active attempt's runtime, or <code>Jobs.cancel</code> to trigger graceful-then-interrupt cancellation.</p>
 <h2 id="retries-and-delayed-backoff">Retries and delayed backoff<a class="docs-heading-anchor" href="#retries-and-delayed-backoff" aria-label="Link to this section">#</a></h2>
 <p>A failed attempt retries until <code>retries</code> is exhausted. Delays double from <code>backoff_ms</code> and stop growing at <code>max_backoff_ms</code>.</p>
 <p>Delayed attempts live in one runtime timer queue; they do not occupy worker instances while waiting.</p>
 <h2 id="cancellation">Cancellation<a class="docs-heading-anchor" href="#cancellation" aria-label="Link to this section">#</a></h2>
 <pre><code class="language-hey">let cancellation = Jobs.cancel(ImportUsers, receipt)
 </code></pre>
-<p>The returned object contains <code>cancelled</code> and <code>status</code>. Queued and delayed work can be cancelled before execution. A handler already executing may finish before observing the request.</p>
+<p>The returned object contains <code>cancelled</code> and <code>status</code>. Queued and delayed work is cancelled immediately before execution. An already-running attempt gets a graceful drain window (5 seconds by default, configurable via <code>HEY_JOBS_CANCEL_GRACE_MS</code>) before the runtime interrupts a pure-Hey loop at its next safepoint. Blocking native C calls finish before observing cancellation.</p>
 <h2 id="dead-letters">Dead letters<a class="docs-heading-anchor" href="#dead-letters" aria-label="Link to this section">#</a></h2>
 <pre><code class="language-hey">for letter in Jobs.dead_letters(ImportUsers)
   warn letter.id
@@ -206,6 +206,14 @@ Jobs.test_clock_advance(100)
 <pre><code class="language-hey">ImportUsers.stop()
 </code></pre>
 <p>Stopping rejects new work, cancels queued and delayed attempts, and allows active worker turns to finish.</p>
+<h2 id="distributed-jobs-stdlib-jobscluster">Distributed Jobs (<code>stdlib:JobsCluster</code>)<a class="docs-heading-anchor" href="#distributed-jobs-stdlib-jobscluster" aria-label="Link to this section">#</a></h2>
+<p>When work spans multiple nodes or must survive a coordinator crash, <code>stdlib:JobsCluster</code> adds durable storage, replication, sharded ordering, and clean shutdown on top of the same Job contract:</p>
+<ul>
+<li><strong>Durable write-ahead log (<code>wal_path</code>):</strong> Syncs job submissions, attempt leases, and terminal commits to a JSON Lines log on disk so a restarted coordinator replays unfinished work.</li>
+<li><strong>Fail-closed quorum replication (<code>quorum_log</code>):</strong> Pass <code>{append: ..., replay: ...}</code> hooks backed by a replicated store. If a quorum append fails, enqueue rejects fail-closed rather than acknowledging work that isn't durable.</li>
+<li><strong>Per-key ordering (<code>partition_by</code>):</strong> Register a key extractor (via <code>partition_by:</code> or <code>JobsCluster.register_partition_by</code>) so jobs with the same business key don't overlap while other keys run in parallel across shards.</li>
+<li><strong>Automatic <code>SIGTERM</code> graceful drain:</strong> <code>Distributed</code> installs a <code>SIGTERM</code> handler by default (<code>handle_sigterm: true</code>, <code>sigterm_drain_ms: 15000</code>), draining active leases cleanly before the process exits.</li>
+</ul>
 </main>
   </div>
   <script>

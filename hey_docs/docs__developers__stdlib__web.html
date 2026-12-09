@@ -68,10 +68,14 @@ failure stays inside its request, so later requests can use the same resource.</
 returning. <code>workers</code> controls the number of acceptors. The lifecycle uses the
 stock socket listener and the serving pool.</p>
 <h2 id="serve-with-a-readiness-backend">Serve with a readiness backend<a class="docs-heading-anchor" href="#serve-with-a-readiness-backend" aria-label="Link to this section">#</a></h2>
-<p>Set <code>backend: 'auto'</code> to use epoll on Linux or kqueue on macOS and supported BSDs.
-The default is <code>poll</code>. An explicit <code>epoll</code> or <code>kqueue</code> request returns an error if
-the backend is unavailable. The returned service descriptor reports the backend
-selected when the call specifies one.</p>
+<p>By default (<code>backend: 'auto'</code>), <code>Web.serve</code> runs thread-per-core shared-nothing
+event loops (<code>readiness-event-loop</code>) using <code>io_uring</code> on Linux 6.0+ (falling back
+automatically to <code>epoll</code> when blocked by container seccomp or older kernels),
+<code>kqueue</code> on macOS and supported BSDs, and <code>poll</code> on other platforms. Set
+<code>backend: 'poll'</code> (or <code>HEY_WEB_BACKEND=poll</code>) for the portable thread-per-connection
+pool (<code>poll-worker-pool</code>). An explicit <code>io_uring</code>, <code>epoll</code>, or <code>kqueue</code> request
+returns an error if unavailable. When <code>worker_resource</code> or <code>handler_workers</code> is
+configured, <code>Web.serve</code> uses the isolated <code>readiness-handler-pool</code> scheduler.</p>
 <pre><code class="language-hey">Web.serve(routes, {
   backend: 'auto',
   max_connections: 256,
@@ -431,6 +435,7 @@ end
 <p>This example shows the pieces you use for a small interactive app: EHY views, a form, dynamic time, and a shared room API that can later be backed by an actor. The dispatch version is socket-free so it is easy to test. The same routes are the ones you pass to <code>Web.serve(...)</code>.</p>
 <pre><code class="language-hey">import 'stdlib:Web'
 import 'stdlib:Ehy'
+import 'stdlib:Time'
 
 module Views
   fn layout(title, body)
@@ -469,7 +474,7 @@ module PeopleController
 
   fn hello(request)
     let name = Web.query_param(request, 'name', 'friend')
-    return Web.html(Views.hello(name, now_ns()))
+    return Web.html(Views.hello(name, Time.now_ns()))
   end
 end
 
@@ -532,6 +537,12 @@ end
 Web.serve(routes, {listener: listener, max_requests: 1, workers: 2})
 </code></pre>
 <p><code>workers</code> controls the accept/request worker pool. When omitted, the runtime uses the online CPU count (capped internally) rather than pinning all I/O to a single worker.</p>
+<h2 id="request-execution-budgets-and-heyx-views">Request execution budgets and <code>.heyx</code> views<a class="docs-heading-anchor" href="#request-execution-budgets-and-heyx-views" aria-label="Link to this section">#</a></h2>
+<ul>
+<li><strong>30-second default request budget:</strong> Every <code>Web.serve</code> request runs under a 30-second execution budget by default (<code>HEY_WEB_REQUEST_BUDGET_DEFAULT_MS = 30000</code>). A runaway pure-Hey handler unwinds cleanly at its next safepoint and returns an error response instead of wedging the server.</li>
+<li><strong>No blocking native calls in handlers:</strong> The MIR verifier checks at compile time (<code>L-ACT-37</code>) that blocking native extensions aren't called straight inside a Web route handler; hand heavy or blocking work to a bounded <code>Jobs</code> pool instead.</li>
+<li><strong>First-class <code>.heyx</code> views:</strong> Alongside <code>stdlib:Ehy</code> templates, you can write <code>.heyx</code> files directly and import them into controllers. The frontend compiles <code>.heyx</code> with 1:1 original source spans and content-addressed caching.</li>
+</ul>
 </main>
   </div>
   <script>

@@ -26,7 +26,7 @@ a{color:var(--docs-link);text-decoration-thickness:.08em;text-underline-offset:.
 <p>Hey never asks for user type annotations. Through Static Single Assignment (<code>MIR-SSA -&gt; LLVM SSA</code>) and the cached Link-Time Optimization (<code>ThinLTO</code>) Operating System Platform Abstraction Layer (<code>PAL</code>, <code>pal.bc</code>), ordinary Hey compiles to CPU registers, contiguous unboxed arrays, single-probe flat maps, and zero-copy byte views when you lean on five idioms—and <code>hey check --warn-boxed</code> points out any hot loop that slipped back to dynamic dispatch.</p>
 <h2 id="1-keep-integer-and-bitwise-math-in-cpu-registers-inlineint-bits-binary">1. Keep integer and bitwise math in CPU registers (<code>InlineInt</code>, <code>Bits</code>, <code>Binary</code>)<a class="docs-heading-anchor" href="#1-keep-integer-and-bitwise-math-in-cpu-registers-inlineint-bits-binary" aria-label="Link to this section">#</a></h2>
 <p>What would you predict happens when a loop shifts and XORs a 64-bit hash accumulator without a single type annotation?</p>
-<p>In <code>0.99.613a</code>, Hey keeps integers off the heap across two tiers before touching arbitrary-precision limbs:</p>
+<p>In <code>v0.99.617a</code>, Hey keeps integers off the heap across two tiers before touching arbitrary-precision limbs:</p>
 <pre><code class="language-text">Tier 1 — Proven i64 (HeyMirFacts interval proof):
   [ 64-bit signed two's-complement CPU register ]  -&gt; 1-cycle add / mul / and / shl
 
@@ -59,7 +59,8 @@ end
 <li>All <code>Float</code>s (<code>HEY_ARRAY_REPR_F64</code>, contiguous <code>double[]</code>)</li>
 <li>All records with identical static field keys (<code>HEY_ARRAY_REPR_SHAPED</code>, contiguous scalar slots sharing one compile-time <code>shape_id</code>)</li>
 </ul>
-<p>When you update a local array by rebinding its sole owner (<code>set counts = put(counts, idx, counts[idx] + 1)</code>), Loop-Invariant Code Motion (<code>LICM</code>) hoists <code>{ data_ptr, len }</code> once before the loop, Bounds-Check Elimination (<code>BCE</code>) folds proven index checks, and Perceus uniqueness (<code>HeyMirOwnership</code>, including actor slot handoff across turns) mutates the backing buffer in place (<code>refcount == 1</code>) with zero copies. Small records (<code>&lt;= 4</code> fields) also store their entries inline without a secondary pair-array allocation.</p>
+<p>When you update a local array by rebinding its sole owner (<code>set counts = counts.put(idx, counts[idx] + 1)</code>), the compiler hoists <code>{ data_ptr, len }</code> out of the loop, eliminates proven bounds checks (including cyclic integer-array ranges), and mutates the backing buffer in place when it's uniquely owned (<code>refcount == 1</code>). Temporary tuples and small containers also benefit from scalar replacement (unboxing fields straight into registers), small records (<code>&lt;= 4</code> fields) store entries inline without a secondary allocation, and counted numeric loops lower to SIMD reductions and <code>musttail</code> calls where eligible.</p>
+<p>When you send a large immutable array or record to an actor, Hey freezes it onto an atomic reference count with zero copying — or moves it straight across the mailbox if it's your last use of a uniquely owned value.</p>
 <h2 id="3-replace-three-probe-map-updates-with-map-increment-and-map-update">3. Replace three-probe map updates with <code>Map.increment</code> and <code>Map.update</code><a class="docs-heading-anchor" href="#3-replace-three-probe-map-updates-with-map-increment-and-map-update" aria-label="Link to this section">#</a></h2>
 <p>Writing <code>if counts.has?(k)</code> followed by <code>counts[k]</code> and <code>counts.put(k, ...)</code> hashes and probes the table three times per iteration:</p>
 <pre><code class="language-text">Slow (3 probes):  m.has?(k) -&gt; m[k] -&gt; m.put(k, v + 1)
@@ -85,7 +86,7 @@ fn record_sample(rollups, route, latency_ms)
   return Map.update(rollups, route, seed, bind(merge_sample, latency_ms))
 end
 </code></pre>
-<p>When <code>rollups</code> has <code>refcount == 1</code>, <code>Map.increment</code> and <code>Map.update</code> probe the hash slot once and overwrite the value slot in place.</p>
+<p>When <code>rollups</code> has <code>refcount == 1</code>, <code>Map.increment</code> and <code>Map.update</code> (and compiler-fused map upserts) probe the hash slot once and overwrite the value slot in place.</p>
 <h2 id="4-scan-large-inputs-with-zero-copy-bytes-offsets">4. Scan large inputs with zero-copy <code>Bytes</code> offsets<a class="docs-heading-anchor" href="#4-scan-large-inputs-with-zero-copy-bytes-offsets" aria-label="Link to this section">#</a></h2>
 <p>Calling <code>Text.lines</code> and <code>Text.split</code> on a 500 MB log allocates millions of short-lived strings. Scan <code>Bytes</code> offsets directly instead:</p>
 <pre><code class="language-text">Files.map_readonly(path) -&gt; [ shared read-only mmap pages ]
@@ -114,8 +115,8 @@ fn sum_first_two_lines(path)
   return parse_metric_row(buf, sep1, nl1) + parse_metric_row(buf, sep2, nl2)
 end
 </code></pre>
-<h2 id="5-audit-hot-modules-with-hey-check-warn-boxed">5. Audit hot modules with <code>hey check --warn-boxed</code><a class="docs-heading-anchor" href="#5-audit-hot-modules-with-hey-check-warn-boxed" aria-label="Link to this section">#</a></h2>
-<p>Run <code>hey check --warn-boxed FILE.hey</code> (or <code>hey build --warn-boxed FILE.hey -o app</code>) to inspect how Physical MIR lowered your loops. The compiler reports two opt-in warning codes with <code>file:line:col</code> spans and actionable fixes:</p>
+<h2 id="5-audit-hot-modules-with-hey-check-warn-boxed-and-hey-explain">5. Audit hot modules with <code>hey check --warn-boxed</code> and <code>hey explain</code><a class="docs-heading-anchor" href="#5-audit-hot-modules-with-hey-check-warn-boxed-and-hey-explain" aria-label="Link to this section">#</a></h2>
+<p>Run <code>hey check --warn-boxed FILE.hey</code> (or <code>hey build --warn-boxed FILE.hey -o app</code>) to see where a loop slipped back to dynamic dispatch, or run <code>hey explain --ownership --regions --warn-boxed FILE.hey</code> to see per-binding escape reasons, scalar replacement, and region spans in one view. The compiler reports two opt-in warning codes with <code>file:line:col</code> spans and actionable fixes:</p>
 <ul>
 <li><strong><code>[boxed_fallback]</code></strong> — a loop operation, accumulator, or indexed read/write fell back to 32-byte <code>HeyValue</code> dispatch because an input arrived with an unconstrained dynamic type or heterogeneous array carrier:
 <pre><code class="language-text">/tmp/sum_dynamic.hey:5:17: warning[boxed_fallback]: loop add uses boxed fallback (operands: dynamic, Int); narrow loop inputs to Int/Float before the loop for unboxed native speed
