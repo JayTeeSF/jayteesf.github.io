@@ -244,28 +244,51 @@ footer{margin-top:3rem;padding-top:1rem;border-top:1px solid var(--line);color:v
 <!-- 1. L-IMP-36 -->
 <article class="card" id="L-IMP-36">
   <div class="card-head">
-    <h3>1. <code>L-IMP-36</code> — Should <code>HEY_PACKAGE_VERIFY=off</code> be deleted completely?</h3>
-    <span class="badge b-open">Still open · Security</span>
+    <h3>1. <code>L-IMP-36</code> — Should <code>HEY_PACKAGE_VERIFY=off</code> be deleted, tightened, or replaced?</h3>
+    <span class="badge b-open">Still open · Security vs. Dev ergonomics</span>
   </div>
-  <p>You thought package verification was always enforced once <code>heyc.c</code> was deleted in <code>0.99.613a</code>. It isn't: the escape hatch survived inside the Pure Intermediate Representation (Pure-IR) module resolver.</p>
+  <p><strong>Why this switch existed in the first place:</strong> Normally, every time you compile a program that imports a package from <code>.hey/packages/</code>, Hey verifies four things: the install receipt exists, every imported file matches its SHA-256 hash, the package matches <code>hey.lock.json</code>, and the module is listed in <code>exposes</code>. If you want to drop a quick <code>says</code> print statement directly inside <code>.hey/packages/hey_web/</code> to debug a problem, Hey refuses to compile because the hash changed. Setting <code>HEY_PACKAGE_VERIFY=off</code> was added as a shortcut to skip those checks during local debugging.</p>
+  <p><strong>Why leaving it as a silent environment variable is dangerous:</strong> Environment variables leak—someone exports <code>HEY_PACKAGE_VERIFY=off</code> in a terminal, <code>.env</code> file, or Dockerfile while debugging and forgets about it. Because the current code prints <em>zero warning</em> and works even on <code>--release</code> builds, a tampered, corrupted, or half-installed <code>.hey/packages/</code> directory silently compiles into production. Worse, it also disables <code>exposes</code> enforcement, so private internal package modules can accidentally leak into app code and break later.</p>
   <div class="ev">
-    <strong>Live <code>v0.99.617a</code> evidence:</strong> <code>stdlib/HeyProgramResolution.hey:1566-1569</code> (<code>resolve_verify_pkg_install</code>) checks <code>if Env.default('HEY_PACKAGE_VERIFY', '') == 'off'</code> and immediately returns <code>ok: true</code> with <strong>zero stderr warning</strong>—skipping (1) <code>.hey-package-install.json</code> presence, (2) per-file SHA-256 hashes, (3) <code>hey.lock.json</code> content SHA-256 pinning, and (4) module <code>exposes</code> allowlist checks. Documented as a dev escape hatch at <code>docs/developers/package-publishing.md:89</code>.
+    <strong>Live <code>v0.99.617a</code> evidence:</strong> <code>stdlib/HeyProgramResolution.hey:1566-1569</code> still honors <code>Env.default('HEY_PACKAGE_VERIFY', '') == 'off'</code> silently with no warning and no <code>--release</code> block. Across the entire Hey repo, <code>hey_native</code>, and <code>my_queue_2</code>, there are <strong>0 callers</strong> (not even a single test uses it). Only <code>docs/developers/package-publishing.md:89</code> mentions it.
   </div>
   <div class="scroll">
   <table>
-    <thead><tr><th>Option</th><th>What happens</th><th>Pros</th><th>Cons / Tradeoffs</th></tr></thead>
+    <thead><tr><th>Option</th><th>Real benefits</th><th>Real costs / what you give up</th><th>Best if you want…</th></tr></thead>
     <tbody>
       <tr class="rec-row">
-        <td><strong>Option A (Recommended)</strong></td>
-        <td>Delete the env check from <code>HeyProgramResolution.hey</code> and remove it from docs.</td>
-        <td>Closes a silent supply-chain bypass; obeys Hey's rule against user-visible <code>HEY_*</code> semantic switches.</td>
-        <td>Developers editing a local dependency must use a relative path import or re-run <code>hey package install</code> instead of mutating <code>.hey/packages/</code> in place.</td>
+        <td><strong>Option A (Recommended): Delete <code>HEY_PACKAGE_VERIFY=off</code> completely</strong></td>
+        <td>
+          <strong>Zero silent bypasses:</strong> locked builds are unconditionally locked on every machine.<br>
+          <strong>Zero drift:</strong> obeys Hey's rule against hidden <code>HEY_*</code> env vars that change compiler meaning.<br>
+          <strong>Zero migration cost:</strong> 0 callers exist today in Hey or any app.
+        </td>
+        <td>
+          <strong>No in-place hacking inside <code>.hey/packages/</code>:</strong> to test an edit in a dependency, you edit the sibling checkout and re-install it locally (or temporarily import the relative path), which adds ~1–2 seconds per edit cycle.
+        </td>
+        <td>Maximum supply-chain integrity and one simple, predictable package model.</td>
       </tr>
       <tr>
-        <td><strong>Option B</strong></td>
-        <td>Keep <code>HEY_PACKAGE_VERIFY=off</code>, print a loud stderr warning, and hard-refuse it under <code>--release</code>.</td>
-        <td>Allows quick throwaway edits inside <code>.hey/packages/</code> during debugging.</td>
-        <td>Keeps a security-bypass code path in the resolver forever and violates the zero-env-switch rule.</td>
+        <td><strong>Option B: Keep env var, but print a loud warning + hard-refuse on <code>--release</code></strong></td>
+        <td>
+          <strong>Fastest 1-line debug hack:</strong> edit a file right inside <code>.hey/packages/</code> and re-run without re-packing.<br>
+          <strong>Closes the worst risk:</strong> production <code>--release</code> builds can never silently bypass verification.
+        </td>
+        <td>
+          <strong>Still an env-var semantic switch:</strong> dev/CI builds can still drift if left set in a shell or CI config, and private unexposed modules can still be imported during dev runs and fail later in release.
+        </td>
+        <td>Quick throwaway edits inside <code>.hey/packages/</code> with minimal code change (~10 lines).</td>
+      </tr>
+      <tr>
+        <td><strong>Option C: Delete the env var; add an explicit dev-only CLI flag or local <code>path</code> override later</strong></td>
+        <td>
+          <strong>Impossible to leak via shell env:</strong> you have to type e.g. <code>hey --dev-unverified-packages</code> (refused on <code>--release</code>) or configure a local sibling checkout cleanly via <code>hey package link</code>.<br>
+          <strong>Keeps <code>exposes</code> intact</strong> even during local package iteration.
+        </td>
+        <td>
+          <strong>More work to build &amp; maintain:</strong> requires designing a clean local-link / CLI flag UX instead of just deleting 3 lines today.
+        </td>
+        <td>Clean, first-class local multi-repo package editing without any hidden env-var risk.</td>
       </tr>
     </tbody>
   </table>
