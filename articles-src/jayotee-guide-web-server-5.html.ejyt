@@ -278,7 +278,7 @@ PASS: routes answer without a socket</code></pre>
 <tr><td>controller classes</td><td>plain modules of functions, one function per action</td></tr>
 <tr><td>ERB (Embedded Ruby) views &amp; layouts</td><td>EJYT templates rendered via <code>JytWebView</code></td></tr>
 <tr><td>Active Job</td><td><%= lang_name %> <code>Jobs</code> + <code>JytWebJobs</code></td></tr>
-<tr><td>Active Record</td><td><code>hey_record</code> over <code>jyt_sqlite3</code>, <code>jyt_postgres</code>, <code>jyt_mysql</code></td></tr>
+<tr><td>Active Record</td><td><code><%= lang_pkg_prefix %>record</code> over <code><%= lang_pkg_prefix %>sqlite3</code>, <code><%= lang_pkg_prefix %>postgres</code>, <code><%= lang_pkg_prefix %>mysql</code></td></tr>
 <tr><td><code>curl</code></td><td><code>bin/jayotee-web URL</code> (shipped with the package)</td></tr>
 </tbody></table></div>
 <p>You also get authentication helpers, a one-JSON-line-per-request access logger (<code>JytWebRequestLog</code>, which strips <code>authorization</code> and <code>cookie</code> headers automatically), and <code>bin/pages-embed</code> for compiling static HTML files straight into the binary.</p>
@@ -360,13 +360,13 @@ PASS: routes answer without a socket</code></pre>
   }
 }</code></pre>
 <pre data-example="runnable"><code>$ jayotee package ensure --project . --update-lock
-ensured jyt_sqlite3@0.5.4 from project
-ensured hey_epoll@0.1.4 from jyt_poller
-ensured hey_io_uring@0.1.5 from jyt_poller
-ensured hey_iocp@0.0.4 from jyt_poller
-ensured hey_kqueue@0.1.4 from jyt_poller
-ensured jyt_poller@0.2.6 from jyt_web
-ensured jyt_web@0.3.16 from project
+ensured <%= lang_pkg_prefix %>sqlite3@0.5.4 from project
+ensured <%= lang_pkg_prefix %>epoll@0.1.4 from <%= lang_pkg_prefix %>poller
+ensured <%= lang_pkg_prefix %>io_uring@0.1.5 from <%= lang_pkg_prefix %>poller
+ensured <%= lang_pkg_prefix %>iocp@0.0.4 from <%= lang_pkg_prefix %>poller
+ensured <%= lang_pkg_prefix %>kqueue@0.1.4 from <%= lang_pkg_prefix %>poller
+ensured <%= lang_pkg_prefix %>poller@0.2.6 from <%= lang_pkg_prefix %>web
+ensured <%= lang_pkg_prefix %>web@0.3.16 from project
 updated ./jayotee.lock.json packages=7 edges=5</code></pre>
 <p>Commit <code>jayotee.lock.json</code> and ignore <code>.jyt/</code>. Because <code>jayotee.lock.json</code> pins exact versions and SHA-256 (Secure Hash Algorithm 256-bit) content digests (<a href="jayotee-guide-packages-3.html">Guide 3: Packages</a>), your <code>.jyt</code> files write <code>import 'pkg:jyt_web/main'</code> with zero version numbers scattered through source.</p>
 
@@ -613,7 +613,7 @@ connection: keep-alive
 <div class="note warn"><p><strong>Watch out with dynamic template paths:</strong> Only templates whose file paths are known at compile time are compiled by <code>stdlib:Ejyt</code>. For static HTML files you can run <code>bin/pages-embed</code>; for user-edited templates stored in a database, load the string at runtime and substitute <code>{{TOKEN}}</code> placeholders with <code>Text.replace_all</code>.</p></div>
 
 <h2 id="db" data-doc-purpose="Connect a database through packages.">6. Store typed rows in SQLite <span class="tag t-good">Works today</span></h2>
-<p>Database drivers ship as normal registry packages rather than compiler builtins: <code>jyt_sqlite3</code>, <code>jyt_postgres</code>, <code>jyt_mysql</code>, <code>jyt_duckdb</code> (analytical queries), and <code>hey_record</code> (model queries layered over those drivers).</p>
+<p>Database drivers ship as normal registry packages rather than compiler builtins: <code><%= lang_pkg_prefix %>sqlite3</code>, <code><%= lang_pkg_prefix %>postgres</code>, <code><%= lang_pkg_prefix %>mysql</code>, <code><%= lang_pkg_prefix %>duckdb</code> (analytical queries), and <code><%= lang_pkg_prefix %>record</code> (model queries layered over those drivers).</p>
 <p>In <code>app/models/card_store.jyt</code>, <code>Sqlite3.query</code> returns <strong>typed rows</strong>: SQLite <code>INTEGER</code> columns arrive as <%= lang_name %> integers (<code>"id":1</code> below, unquoted), <code>TEXT</code> as strings, <code>NULL</code> as <code>nil</code>, and <code>BLOB</code> as <code>Bytes</code>. Parameterized <code>?</code> placeholders bind values inside SQLite's prepared-statement engine so user input never touches SQL (Structured Query Language) syntax:</p>
 <pre data-example="runnable" data-background="JAYOTEE_SQLITE3_LIBRARY=&quot;$PWD/.jyt/native/jyt_sqlite3/libjyt_sqlite3.dylib&quot; jayotee server.jyt" data-wait="curl -s -f localhost:3000/health"><code>$ curl -s localhost:3000/cards
 {"cards":[{"id":1,"front":"hola","back":"hello"},{"id":2,"front":"&lt;b&gt;x&lt;/b&gt;","back":"tags &amp; such"}]}
@@ -850,7 +850,7 @@ $ jayotee build server_poller.jyt -o build/cards-poller</code></pre>
 <ul>
 <li><strong>Binary responses and byte-range streaming (200 OK, 206 Partial Content, HEAD).</strong> Return a <code>Bytes</code> value from <code>Web.response(status, headers, bytes)</code> — for instance <code>audio/mpeg</code> MP3 data or a 206 Partial Content slice for <code>Range: bytes=...</code> MP4 video seeks. <code>JytWebPollerHttp.response_bytes</code> sets the exact byte <code>Content-Length</code> and writes the buffer verbatim; HEAD replies keep that exact <code>Content-Length</code> with an empty body.</li>
 <li><strong>Binary POST and PUT uploads (<code>request.body_bytes</code> vs <code>request.body</code>).</strong> Every framed request populates <code>request.body_bytes</code> with the intact raw <code>Bytes</code> payload (ZIP archives, <code>.apkg</code> decks, images). When those bytes are valid UTF-8 with no embedded NULs, <code>request.body</code> also carries the decoded <code>String</code>; otherwise <code>request.body</code> is <code>''</code> and <code>request.body_bytes</code> holds every byte safely.</li>
-<li><strong>Direct readiness sockets.</strong> Apps talking directly to <code>jyt_poller</code> use <code>Poller.data_bytes(loop, id)</code> and <code>Poller.send_bytes(loop, id, consumed, bytes, close_after)</code> across the <code>hey_io_uring</code>, <code>hey_epoll</code>, <code>hey_kqueue</code>, and <code>hey_iocp</code> backends.</li>
+<li><strong>Direct readiness sockets.</strong> Apps talking directly to <code><%= lang_pkg_prefix %>poller</code> use <code>Poller.data_bytes(loop, id)</code> and <code>Poller.send_bytes(loop, id, consumed, bytes, close_after)</code> across the <code><%= lang_pkg_prefix %>io_uring</code>, <code><%= lang_pkg_prefix %>epoll</code>, <code><%= lang_pkg_prefix %>kqueue</code>, and <code><%= lang_pkg_prefix %>iocp</code> backends.</li>
 </ul>
 <p>Because <code>JytWebPollerHttp</code>'s wire framers are pure functions over <code>Bytes</code>, you can verify binary uploads, MP3 200, MP4 206 byte ranges, and HEAD lengths in a unit test without opening a socket:</p>
 <p class="label">poller_bytes_spec.jyt</p>
@@ -964,7 +964,7 @@ $ JAYOTEE_POLLER_BACKEND=io_uring ./build/cards-poller</code></pre>
 <h2 id="notes-h" data-doc-purpose="Follow the evidence notes and qualifications attached to this page.">Notes</h2>
 <ol>
 <li id="n1">A runtime error in a web handler stops only that handler and answers 500 on its request: commit <code>1bf9dc</code>; pure-<%= lang_name %> <code>stdlib:Web</code> over C11 OS PAL framing + worker capture isolation: 0.99.614a; thread-per-core <code>kqueue</code>/<code>epoll</code>/<code>io_uring</code> default, single-pass C HTTP/1.1 parser, and RFC 9112 <code>Transfer-Encoding: chunked</code> request decoding: 0.99.615a (commit <code>14bef6ef1</code>); Linux ThinLTO + modular 7-member <code>libhey_rt.a</code> + Goose <code>@region</code> lifting Linux <code>io_uring</code> to 303,583 req/s and macOS <code>kqueue</code> to 55,782 req/s: 0.99.616a (commit <code>fe191d7d4</code>, Linux snapshot <code>tree=3cc8edbc1</code>).</li>
-<li id="n2">Package versions verified in the runnable examples on this page: <code>jyt_web@0.3.16</code>, <code>jyt_sqlite3@0.5.4</code>, <code>jyt_poller@0.2.6</code>, <code>hey_io_uring@0.1.5</code>, <code>hey_epoll@0.1.4</code>, <code>hey_kqueue@0.1.4</code>, and <code>hey_iocp@0.0.4</code>.</li>
+<li id="n2">Package versions verified in the runnable examples on this page: <code><%= lang_pkg_prefix %>web@0.3.16</code>, <code><%= lang_pkg_prefix %>sqlite3@0.5.4</code>, <code><%= lang_pkg_prefix %>poller@0.2.6</code>, <code><%= lang_pkg_prefix %>io_uring@0.1.5</code>, <code><%= lang_pkg_prefix %>epoll@0.1.4</code>, <code><%= lang_pkg_prefix %>kqueue@0.1.4</code>, and <code><%= lang_pkg_prefix %>iocp@0.0.4</code>.</li>
 </ol>
 </section>
 <footer>
