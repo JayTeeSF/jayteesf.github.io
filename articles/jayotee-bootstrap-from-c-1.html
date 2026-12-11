@@ -1,0 +1,411 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="article-index-title" content="Bootstrap 1: Building Jayotee&#39;s compiler from C">
+<meta name="article-date" content="2026-12">
+<meta name="jayotee-docs-group" content="compiler">
+<meta name="jayotee-docs-title" content="Building the compiler from C">
+<meta name="jayotee-docs-purpose" content="See how a bare machine builds Jayotee's self-hosted Pure-IR compiler from a Pure-C11 bootstrap driver, a verified-MIR C seed, the pure-Jayotee CLI driver, and jayotee build-self.">
+<meta name="jayotee-docs-rank" content="25">
+<meta name="article-bucket" content="compiler">
+<meta name="article-index-rank" content="07">
+<meta name="article-index-desc" content="How a bare machine builds its first Jayotee compiler in 0.99.617a: Pure-C11 bootstrap.c, a verified-MIR C seed, the pure-Jayotee CLI driver that retired ~6,000 lines of C and ~1,250 lines of shell, jayotee build-self, and the stage2 == stage3 fixed-point proof.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="../assets/jayotee/favicon.ico">
+<link rel="apple-touch-icon" href="../assets/jayotee/apple-touch-icon.png">
+<meta property="og:image" content="https://www.jayteesf.com/assets/jayotee/jayotee-og-1200x630.png">
+<meta name="description" content="How Jayotee 0.99.617a bootstraps its self-hosted compiler from Pure-C11 bootstrap.c and a verified-MIR C seed, hands daily builds to the pure-Jayotee driver (retiring ~6,000 lines of C and ~1,250 lines of shell) and jayotee build-self, and proves stage2 == stage3.">
+<meta name="article-desc" content="Jayotee's compiler and CLI driver are both written in Jayotee. In 0.99.617a, one C11 command compiles bootstrap.c, unpacks the verified-MIR C seed in memory, builds the native LLVM compiler and pure-Jayotee driver (retiring ~6,000 lines of C and ~1,250 lines of shell), and verifies stage2 == stage3; once built, jayotee build-self handles routine rebuilds.">
+<title>Building Jayotee's Compiler from C</title>
+<style>
+:root,:root[data-theme="light"]{
+  --bg:#f7f6f2;--ink:#17181c;--mid:#3a3d46;--muted:#5b5f6a;--line:#d3d0c8;
+  --surface:#ffffff;--surface2:#efede7;--link:#1d4fb8;--acc:#1d4fb8;--acc-bg:#e7eefc;
+  --good:#17703a;--good-bg:#e3f3e8;--warn:#875700;--warn-bg:#fcf1d6;
+  --bad:#a8261d;--bad-bg:#fbe7e4;--code-bg:#f0eee8;--code-fg:#17181c
+}
+@media(prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    --bg:#121317;--ink:#ececf0;--mid:#cfd1d8;--muted:#a6a9b3;--line:#3b3d45;
+    --surface:#1b1c21;--surface2:#24262c;--link:#93b4ff;--acc:#93b4ff;--acc-bg:#1d2843;
+    --good:#82d69c;--good-bg:#183024;--warn:#efc56a;--warn-bg:#382d17;
+    --bad:#ff958a;--bad-bg:#3a1e1b;--code-bg:#1e1f25;--code-fg:#ececf0
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#121317;--ink:#ececf0;--mid:#cfd1d8;--muted:#a6a9b3;--line:#3b3d45;
+  --surface:#1b1c21;--surface2:#24262c;--link:#93b4ff;--acc:#93b4ff;--acc-bg:#1d2843;
+  --good:#82d69c;--good-bg:#183024;--warn:#efc56a;--warn-bg:#382d17;
+  --bad:#ff958a;--bad-bg:#3a1e1b;--code-bg:#1e1f25;--code-fg:#ececf0
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.62 system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:hidden}
+.wrap{max-width:960px;margin:0 auto;padding:1.4rem 16px 4rem}
+a{color:var(--link);text-underline-offset:.16em}
+h1{font-size:clamp(1.9rem,5vw,2.8rem);line-height:1.14;margin:.3rem 0 .7rem}
+h2{font-size:1.48rem;line-height:1.24;margin:2.8rem 0 .55rem;padding-top:.6rem;border-top:1px solid var(--line)}
+h3{font-size:1.12rem;margin:1.5rem 0 .4rem}
+p,li{max-width:74ch}
+.eyebrow{color:var(--muted);font-size:.88rem;margin:0}
+.lede{font-size:1.15rem;color:var(--mid);max-width:68ch}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.88em;background:var(--code-bg);color:var(--code-fg);padding:.08em .3em;border-radius:4px;overflow-wrap:anywhere}
+pre{background:var(--code-bg);color:var(--code-fg);border:1px solid var(--line);border-radius:8px;padding:.85rem 1rem;overflow-x:auto;line-height:1.48;font-size:.88rem}
+pre code{background:transparent;padding:0;overflow-wrap:normal}
+.pill{display:inline-block;padding:.12rem .55rem;border-radius:999px;font-size:.76rem;font-weight:700;white-space:nowrap;border:1px solid currentColor;vertical-align:middle}
+.pill.decided,.pill.good{background:var(--good-bg);color:var(--good)}
+.pill.dropped,.pill.bad{background:var(--bad-bg);color:var(--bad)}
+.pill.open,.pill.acc{background:var(--acc-bg);color:var(--acc)}
+.tldr,.qa{margin:1.25rem 0 1.6rem;padding:.9rem 1.15rem;border:1px solid var(--line);border-left:5px solid var(--acc);border-radius:9px;background:var(--surface)}
+.tldr.good{border-left-color:var(--good)}
+.tldr h2{margin:0 0 .55rem;padding:0;border:0;font-size:1.25rem}
+.qa p:first-child{margin-top:0}
+.qa p:last-child,.qa ul:last-child{margin-bottom:0}
+figure{margin:1.3rem 0 1.6rem;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:.8rem}
+figure svg{width:100%;height:auto;display:block;max-width:380px;margin:0 auto}
+.dual-svg{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:.8rem}
+.dual-svg svg{max-width:none}
+figcaption{margin-top:.55rem;font-size:.86rem;color:var(--muted);max-width:none}
+svg text{fill:var(--ink);font-family:system-ui,-apple-system,"Segoe UI",sans-serif;font-size:14px}
+svg .m{fill:var(--muted);font-size:13px}
+svg .xs{fill:var(--muted);font-size:12.5px}
+svg .b{font-weight:700}
+svg .mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px}
+svg .ln{stroke:var(--mid);fill:none;stroke-width:1.8}
+svg .box{fill:var(--surface2);stroke:var(--line);stroke-width:1.5}
+svg .mir{fill:var(--acc-bg);stroke:var(--acc);stroke-width:1.7}
+svg .llvm{fill:var(--good-bg);stroke:var(--good);stroke-width:1.7}
+svg .c{fill:var(--warn-bg);stroke:var(--warn);stroke-width:1.7}
+svg .old{fill:var(--bad-bg);stroke:var(--bad);stroke-width:1.7}
+.table-wrap{overflow-x:auto}
+table{width:100%;margin:.8rem 0 1.4rem;border-collapse:collapse;font-size:.91rem;background:var(--surface)}
+th,td{padding:.5rem .65rem;border:1px solid var(--line);text-align:left;vertical-align:top}
+th{background:var(--surface2)}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:.9rem;margin:1.1rem 0 1.6rem}
+.card{border:1px solid var(--line);border-left-width:5px;border-radius:9px;padding:.85rem 1rem;background:var(--surface)}
+.card.decided{border-left-color:var(--good)}
+.card.dropped{border-left-color:var(--bad)}
+.card.open{border-left-color:var(--acc)}
+.card h3{margin:.35rem 0 .35rem;font-size:1.05rem}
+.card p{margin:.3rem 0 0;font-size:.95rem}
+details{margin:.85rem 0;padding:.6rem 1rem;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
+summary{cursor:pointer;font-weight:700}
+details[open]>summary{margin-bottom:.55rem}
+dfn{font-style:normal;font-weight:700}
+.notes{margin-top:2.5rem;border-top:1px solid var(--line);padding-top:.6rem;font-size:.88rem;color:var(--muted)}
+.notes ol{padding-left:1.4rem}
+sup>a[href^="#n"]{text-decoration:none;font-size:.75em;padding:0 .1em}
+footer{margin-top:3rem;padding-top:1rem;border-top:1px solid var(--line);font-size:.9rem;color:var(--mid)}
+</style>
+<link rel="stylesheet" href="jayotee-docs-navigation.css">
+</head>
+<body>
+<nav class="jayotee-docs-nav" aria-label="Jayotee documentation"><a class="jayotee-nav-brand" href="jayotee-docs-index.html" aria-label="Jayotee home"><picture><source srcset="../assets/jayotee/jayotee-wordmark-dark-1200.png" media="(prefers-color-scheme: dark)"><img src="../assets/jayotee/jayotee-wordmark-300.png" alt="Jayotee" height="28"></picture></a><a href="jayotee-docs-index.html">← Jayotee docs index</a><span aria-hidden="true">·</span><a href="jayotee-guide-start-here-first-steps-1.html">Start here: First steps (Guide 1)</a></nav>
+<div class="wrap">
+<header>
+  <p class="eyebrow"><a href="index.html">← Articles</a> · Compiler self-hosting &amp; C11 seed</p>
+  <h1>How does a bare machine build its first Jayotee compiler from one C11 command?</h1>
+  <p><strong>Pure-C11 <code>bootstrap.c</code> + verified-MIR C seed + pure-Jayotee driver &amp; <code>jayotee build-self</code>:</strong> <span class="pill good">works today</span></p>
+  <p class="lede">You clone the Jayotee repository onto a fresh Mac or Linux machine. You don't have Jayotee installed yet, and you don't want to install Ruby, Python, GNU Make, or even command-line <code>xz</code> or <code>tar</code>. Because Jayotee's compiler is written in Jayotee, where does that very first compiler come from?</p>
+</header>
+
+<main>
+<pre data-example="fragment" data-needs="Full Jayotee source checkout with a C11 compiler and LLVM tools installed."><code>$ cc -O2 -std=c11 bootstrap.c -o bootstrap &amp;&amp; ./bootstrap</code></pre>
+<div class="qa">
+  <p><strong>What you'll see:</strong> That single command compiles the 1,031-line Pure-C11 <code>bootstrap.c</code> driver, verifies SHA-256 digests and unpacks the 5.8 MiB committed C seed in memory (via <code>runtime/jyt_xz_boot.h</code>), builds the modular 7-member runtime archive (<code>libhey_rt.a</code>) and seed compiler in parallel, compiles the real LLVM compiler through Stage 2 and Stage 3, and proves a byte-identical <code>stage2 == stage3</code> fixed point.</p>
+</div>
+
+<section class="tldr good">
+  <h2 id="short-version" data-doc-purpose="See how Jayotee bootstraps from C11 with zero Stage-0 compiler, zero Ruby tools, and a modular 7-member runtime.">At a glance: how a bare machine builds Jayotee</h2>
+  <ul>
+    <li><strong>One Pure-C11 entrypoint &amp; pure-Jayotee CLI driver (<span class="pill good">works today</span>):</strong> <code>bootstrap.c</code> runs with zero Ruby, Python, Make, shell, <code>xz</code>, or <code>tar</code> subprocesses. In <strong>0.99.617a</strong>, the pure-Jayotee driver retired <strong>~6,000 lines of C</strong> and <strong>~1,250 lines of shell scripts</strong>, leaving zero Ruby scripts and zero wrapper shell glue in daily builds.</li>
+    <li><strong>One-command self-rebuilds with <code>jayotee build-self</code> (<span class="pill good">works today</span>):</strong> Once you have a working <code>bin/jayotee</code>, you don't need to drop back to <code>bootstrap.c</code> for everyday compiler work — run <code>jayotee build-self</code> to rebuild the compiler, runtime archive, and driver straight from Jayotee source.</li>
+    <li><strong>One verified MIR, two mechanical printers (<span class="pill good">works today</span>):</strong> <code>stdlib/HeyMirC.jyt</code> (2,086 lines) and <code>stdlib/HeyMirLlvm.jyt</code> (5,953 lines) read the exact same <code>HeyMirVerify.jyt</code>-checked Mid-Level Intermediate Representation (MIR) records (<a href="jayotee-compiler-from-source-to-native-1.html#short">Compiler 1</a>).</li>
+    <li><strong>A 5.8 MiB two-unit committed seed (<span class="pill good">works today</span>):</strong> <code>seed/jyt_selfc_pipeline.c.tar.xz</code> (4.5 MiB compressed, 50.2 MB C) and <code>seed/jyt_resolve.c.tar.xz</code> (1.3 MiB compressed, 14.9 MB C), compressed by pure-Jayotee <code>stdlib:Xz</code> under the <code>c-portable</code> Application Binary Interface (ABI) profile.</li>
+    <li><strong>Small binaries from a modular 7-member runtime (<span class="pill good">works today</span>):</strong> Splitting <code>libhey_rt.a</code> into seven independent members lets the linker pull in only what your program uses — keeping a release hello-world binary at 72 KB on macOS arm64 (912 bytes of static uninitialized data, zero Homebrew OpenSSL) and 61.9 KB on Linux x86-64.</li>
+    <li><strong>Zero Stage-0 compiler, zero C interpreter:</strong> Both the old hand-written Stage-0 C compiler and the C syntax-tree interpreter are permanently deleted from the tree<sup><a href="#n4">4</a>, <a href="#n5">5</a></sup>.</li>
+    <li><strong>Your programs always compile through LLVM:</strong> Only the throwaway seed compiler uses <code>HeyMirC.jyt</code>; the final compiler and every user program compile through <code>HeyMirLlvm.jyt</code>.</li>
+  </ul>
+</section>
+
+<h2 id="today-the-first-compiler-comes-from-a-second-compiler" data-doc-purpose="See why maintaining a separate Stage-0 C compiler caused ownership drift and why printing MIR fixed it.">Why we deleted the hand-written Stage-0 C compiler</h2>
+<p>In early releases (up through release 605a), a source build started by compiling a separate hand-written Stage-0 compiler in C. That second compiler skipped the real compiler's <strong>Perceus ownership decisions</strong> — when a <code>String</code> can be borrowed at zero cost, when a value is dropped at its last use, and when a unique <code>Map</code> updates in place. A bug could hide in Stage-0 and never show up in Stage-1, or vice versa, and every language change had to be coded twice.</p>
+<p>Deleting Stage-0 fixed the root problem: instead of maintaining a second compiler in C, we added a 2,086-line C printer (<code>stdlib/HeyMirC.jyt</code>) at the very bottom of the real compiler. Every ownership, range, and carrier decision happens once in Jayotee, passes <code>HeyMirVerify.jyt</code>, and prints out as portable C11 — so the seed and the product compiler can't drift apart.</p>
+
+<h2 id="one-set-of-records-two-printers" data-doc-purpose="See how one set of verified MIR records feeds both HeyMirLlvm.jyt and HeyMirC.jyt.">How can two backends never disagree on memory lifetimes?</h2>
+<p>In Jayotee's eight-stage pipeline, <dfn>Physical MIR</dfn> and <dfn>Ownership MIR</dfn> make every Static Single Assignment (SSA) representation and reference-count choice explicit before code generation starts. Mandatory <code>HeyMirVerify.jyt</code> (6,026 lines of code) refuses any module with an escaping borrow, leaked credit, or mismatched block parameter — so neither the LLVM IR printer nor the C11 printer ever has to guess, and both the old Stage-0 compiler and the old C Read-Eval-Print Loop (REPL) stay retired:</p>
+
+<figure>
+  <svg viewBox="0 0 320 404" role="img" aria-labelledby="f1t f1d">
+    <title id="f1t">One verified MIR graph feeds both HeyMirLlvm and HeyMirC</title>
+    <desc id="f1d">Vertical flow (works today in 0.99.617a): 1 Jayotee source lowers through Stages 1-7 to Physical + Ownership MIR; 2 Mandatory HeyMirVerify checks 8 SSA/borrow/Perceus invariants; 3 Forks cleanly into HeyMirLlvm (user programs, pure-Jayotee driver, JIT REPL, and Stage 2/3 compiler) and HeyMirC c-portable (committed C seed). Bottom box shows the retired Stage-0 C compiler and legacy C/shell driver glue crossed out.</desc>
+    <defs><marker id="ab1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" style="fill:var(--mid)"/></marker></defs>
+
+    <rect x="8" y="8" width="304" height="62" rx="9" class="box"/>
+    <text x="20" y="31" class="b">1. Jayotee Source -&gt; Stages 1–7 MIR</text>
+    <text x="20" y="53" class="m">Carriers, borrows &amp; Perceus decided</text>
+
+    <path d="M160,70V90" class="ln" marker-end="url(#ab1)"/>
+
+    <rect x="8" y="92" width="304" height="66" rx="9" class="mir"/>
+    <text x="20" y="115" class="b">2. HeyMirVerify.jyt Gate</text>
+    <text x="20" y="137" class="m">works today · 8 invariants, 0 guessing</text>
+
+    <path d="M96,158L82,186" class="ln" marker-end="url(#ab1)"/>
+    <path d="M224,158L238,186" class="ln" marker-end="url(#ab1)"/>
+
+    <rect x="8" y="188" width="146" height="112" rx="9" class="llvm"/>
+    <text x="18" y="211" class="b">HeyMirLlvm</text>
+    <text x="18" y="233" class="xs">5,953 LOC · LLVM IR</text>
+    <text x="18" y="255" class="xs">User apps, LLJIT &amp;</text>
+    <text x="18" y="274" class="xs">Stage 2/3 compiler</text>
+    <text x="18" y="292" class="xs b">works today</text>
+
+    <rect x="166" y="188" width="146" height="112" rx="9" class="c"/>
+    <text x="176" y="211" class="b">HeyMirC</text>
+    <text x="176" y="233" class="xs">2,086 LOC · C11</text>
+    <text x="176" y="255" class="xs">Prints c-portable</text>
+    <text x="176" y="274" class="xs">5.8 MiB seed/ only</text>
+    <text x="176" y="292" class="xs b">works today</text>
+
+    <rect x="8" y="316" width="304" height="78" rx="9" class="old"/>
+    <text x="160" y="341" text-anchor="middle" class="b">Retired: Hand-Written Stage-0 C</text>
+    <text x="160" y="363" text-anchor="middle" class="xs">Skipped Perceus MIR · permanently</text>
+    <text x="160" y="381" text-anchor="middle" class="xs">deleted along with HeyC.jyt &amp; C REPL</text>
+    <line x1="18" y1="386" x2="302" y2="324" stroke="var(--bad)" stroke-width="2.4"/>
+  </svg>
+  <figcaption>Lean 4, Koka, Nim, and Roc split the job the same way: an intermediate representation decides reference counting once, and code generators print what they're handed.</figcaption>
+</figure>
+
+<h3>Each verified MIR operation turns into one mechanical C line</h3>
+<div class="table-wrap">
+<table>
+  <thead><tr><th>What Stage 7 MIR Decided</th><th>What <code>HeyMirC.jyt</code> Prints</th></tr></thead>
+  <tbody>
+    <tr><td>Last use of an owned <code>String</code>: release it</td><td><code>hey_llvm_string_release(&amp;s3);</code></td></tr>
+    <tr><td>Escaping borrowed view: promote to owned</td><td><code>HeyStr b11 = hey_str_to_owned(&amp;b0);</code></td></tr>
+    <tr><td>Dead unique <code>Map</code>: pass through uncopied for in-place update</td><td><code>void *b12 = b8;</code> (zero clone call!)</td></tr>
+    <tr><td>Fallible call failed: release live locals and unwind</td><td><code>if (!b6) { hey_llvm_release_value_ptr(b2); return NULL; }</code></td></tr>
+  </tbody>
+</table>
+</div>
+
+<h2 id="the-seed-builds-the-compiler-and-the-compiler-must-rebuild-itself-byte-for-byte" data-doc-purpose="Follow bootstrap.c from the 5.8 MiB C seed through Stage 1, Stage 2, and the Stage 3 fixed-point check.">What happens step by step when you run <code>./bootstrap</code>?</h2>
+<p>When you run <code>./bootstrap</code> on a clean checkout, you don't touch a single shell or Ruby script — and in <strong>0.99.617a</strong>, the pure-Jayotee command-line driver itself replaced roughly 6,000 lines of C and 1,250 lines of shell wrappers. After that first bootstrap completes, routine compiler rebuilds take one command: <code>jayotee build-self</code>. Follow the exact chain executed by <code>bootstrap.c</code> and <code>tools/jyt_bootstrap.jyt</code>:</p>
+
+<figure>
+  <svg viewBox="0 0 320 434" role="img" aria-labelledby="f2t f2d">
+    <title id="f2t">Pure-C11 bootstrap.c seed unpack, Stage 1-3 self-compile, and fixed-point check</title>
+    <desc id="f2d">Four vertical steps in 0.99.617a (works today): 1 bootstrap.c builds the modular 7-member ThinLTO libhey_rt.a archive and unpacks the committed C seed in memory via jyt_xz_boot.h; 2 Parallel cc -std=c11 -O2 builds the seed compiler; 3 Seed compiles tools/jyt_bootstrap.jyt, the pure-Jayotee CLI driver, and Stage 1 -&gt; Stage 2 via LLVM; 4 Stage 2 rebuilds Stage 3 and verifies byte-identical stage2 == stage3 (after which jayotee build-self handles routine rebuilds).</desc>
+    <defs><marker id="ab2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" style="fill:var(--mid)"/></marker></defs>
+
+    <rect x="8" y="8" width="304" height="90" rx="9" class="c"/>
+    <text x="20" y="30" class="b">1. Pure-C11 bootstrap.c (1,031 LOC)</text>
+    <text x="20" y="52" class="m">Checks SHA256SUMS + manifest.json</text>
+    <text x="20" y="73" class="mono">jyt_xz_boot.h unpacks 5.8 MiB seed</text>
+    <text x="20" y="90" class="xs">0 Make / Ruby / Python / xz / tar deps</text>
+
+    <path d="M160,98V118" class="ln" marker-end="url(#ab2)"/>
+
+    <rect x="8" y="120" width="304" height="84" rx="9" class="c"/>
+    <text x="20" y="142" class="b">2. Parallel C11 Seed Build (~1.5m)</text>
+    <text x="20" y="164" class="mono">jyt_selfc_pipeline.c (50.2 MB)</text>
+    <text x="20" y="184" class="mono">jyt_resolve.c (14.9 MB) + libhey_rt.a</text>
+
+    <path d="M160,204V224" class="ln" marker-end="url(#ab2)"/>
+
+    <rect x="8" y="226" width="304" height="84" rx="9" class="llvm"/>
+    <text x="20" y="248" class="b">3. Seed -&gt; Stage 1 -&gt; Stage 2 (LLVM)</text>
+    <text x="20" y="270" class="m">Compiles tools/jyt_bootstrap.jyt,</text>
+    <text x="20" y="290" class="m">then builds native LLVM compiler</text>
+
+    <path d="M160,310V330" class="ln" marker-end="url(#ab2)"/>
+
+    <rect x="8" y="332" width="304" height="92" rx="9" class="mir"/>
+    <text x="20" y="354" class="b">4. Stage 2 -&gt; Stage 3 Fixpoint Gate</text>
+    <text x="20" y="376" class="mono b">assert(sha256(s2) == sha256(s3))</text>
+    <text x="20" y="398" class="xs">works today · proves zero seed taint</text>
+    <text x="20" y="415" class="xs">in the finished bin/jayotee toolchain!</text>
+  </svg>
+  <figcaption>The C-compiled seed binary may run slightly slower than an LLVM-compiled binary — and nobody cares, because it runs once to build Stage 1 and is never shipped to users.</figcaption>
+</figure>
+
+<h2 id="is-the-runtime-c-yes" data-doc-purpose="Understand what moved from the retired C monolith into pure-Jayotee stdlib modules and how the modular 7-member ThinLTO libhey_rt.a runtime shrinks binaries.">Is the runtime still a big C monolith? No — pure-Jayotee stdlib over a modular 7-member archive (<code>libhey_rt.a</code>)</h2>
+<p>Suppose you compile a small Jayotee CLI that parses JSON or prints a greeting. Earlier releases linked a sprawling C monolith — duplicate stdlib wrappers, a 5,950-line <code>jyt_compress.c</code>, C package glue, and a 12,100-line C Abstract Syntax Tree (AST) interpreter pinning 371 boxed <code>HeyValue</code> shims — and even after splitting into source units, one monolithic runtime object still dragged 1.58 MB of static tables into a hello-world binary.</p>
+<p>Now, pure-Jayotee <code>stdlib/*.jyt</code> modules and the pure-Jayotee CLI driver carry both the high-level library code and the toolchain orchestration — retiring ~6,000 lines of C driver code, ~1,250 lines of shell scripts, and even moving <code>BigInt</code> and HTTP parser helpers into pure Jayotee in <strong>0.99.617a</strong>. C owns only the modular 7-member Thin Link-Time Optimization (ThinLTO) runtime archive (<code>libhey_rt.a</code>): <code>core</code>, <code>containers</code>, <code>bigint</code>, <code>io_fs_proc</code>, <code>actors_jobs</code>, <code>net_web</code>, and <code>tls_crypto</code>. Each member registers lazily on demand, so unused subsystems drop out at link time. A release build of <code>examples/hello.jyt</code> shrinks from 193.5 KB down to <strong>72 KB</strong> on macOS arm64 (with 912 bytes of static uninitialized data and only Apple's system library linked) and <strong>61.9 KB</strong> on Linux x86-64. Desktop macOS, iOS, and tvOS all link Apple's native Network framework and CommonCrypto automatically (zero Homebrew OpenSSL), Linux loads OpenSSL at runtime with zero <code>libssl-dev</code> header requirement, Windows uses native TLS, and the interactive <code>jayotee -i</code> REPL uses an in-process LLVM JIT linked only into the REPL binary<sup><a href="#n6">6</a>, <a href="#n7">7</a></sup>:</p>
+
+<figure>
+  <div class="dual-svg">
+    <svg viewBox="0 0 320 392" role="img" aria-labelledby="fpal-old-t fpal-old-d">
+      <title id="fpal-old-t">Retired C monolith and C interpreter</title>
+      <desc id="fpal-old-d">Retired architecture: C interpreter jyt_repl.c and jyt_interp.c (~12,100 lines), C codecs jyt_compress.c (~5,950 lines), C package solver, duplicate C stdlib wrappers, and a monolithic runtime.o with 1.58 MB static BSS pinned 371 boxed HeyValue shims behind an opaque wall.</desc>
+      <rect x="6" y="6" width="308" height="380" rx="12" class="old"/>
+      <text x="18" y="29" class="b">Retired: Monolithic C Runtime</text>
+      <text x="18" y="49" class="xs">Permanently deleted from the tree</text>
+
+      <rect x="16" y="64" width="288" height="70" rx="8" class="box"/>
+      <text x="26" y="87" class="b">C AST Interpreter &amp; REPL</text>
+      <text x="26" y="109" class="m">jyt_repl.c + 371 HeyValue shims</text>
+
+      <rect x="16" y="146" width="288" height="70" rx="8" class="box"/>
+      <text x="26" y="169" class="b">C Codecs &amp; Package Glue</text>
+      <text x="26" y="191" class="m">jyt_compress.c + package .inc</text>
+
+      <rect x="16" y="228" width="288" height="70" rx="8" class="box"/>
+      <text x="26" y="251" class="b">Monolithic runtime.o + 1.58 MB BSS</text>
+      <text x="26" y="273" class="m">193.5 KB hello · Homebrew OpenSSL</text>
+
+      <rect x="16" y="312" width="288" height="62" rx="8" class="old"/>
+      <text x="160" y="338" text-anchor="middle" class="b">Opaque runtime.o Wall</text>
+      <text x="160" y="359" text-anchor="middle" class="xs">Blocked LLVM loop inlining</text>
+    </svg>
+
+    <svg viewBox="0 0 320 392" role="img" aria-labelledby="fpal-new-t fpal-new-d">
+      <title id="fpal-new-t">0.99.617a pure-Jayotee stdlib and CLI driver over modular 7-member ThinLTO libhey_rt.a</title>
+      <desc id="fpal-new-d">0.99.617a boundary (works today): pure-Jayotee stdlib/*.jyt, pure-Jayotee CLI driver (retiring ~6,000 lines of C and ~1,250 lines of shell), and JIT REPL lower through MIR-SSA to LLVM SSA, linking only reached members of the 7-member ThinLTO libhey_rt.a archive with lazy BSS init (72 KB macOS / 61.9 KB Linux), Apple native TLS, Linux runtime OpenSSL, and native Windows TLS.</desc>
+      <rect x="6" y="6" width="308" height="380" rx="12" class="llvm"/>
+      <text x="18" y="29" class="b">0.99.617a: Pure Jayotee + 7-Member RT</text>
+      <text x="18" y="49" class="xs b">works today · ThinLTO libhey_rt.a</text>
+
+      <rect x="16" y="64" width="288" height="96" rx="8" class="mir"/>
+      <text x="26" y="87" class="b">Pure-Jayotee stdlib, Driver &amp; JIT</text>
+      <text x="26" y="109" class="m">BigInt, Http, Compress, Json, Web,</text>
+      <text x="26" y="129" class="m">jayotee CLI driver &amp; jayotee build-self</text>
+      <text x="26" y="149" class="xs">-6k C · -1.25k shell · 0 Ruby</text>
+
+      <line x1="160" y1="160" x2="160" y2="184" class="ln"/>
+
+      <rect x="16" y="184" width="288" height="114" rx="8" class="box"/>
+      <text x="26" y="207" class="b">7-Member ThinLTO libhey_rt.a</text>
+      <text x="26" y="229" class="m">core · containers · bigint · io_fs_proc</text>
+      <text x="26" y="249" class="m">actors_jobs · net_web · tls_crypto</text>
+      <text x="26" y="269" class="m">Lazy __bss · Apple Network.framework</text>
+      <text x="26" y="288" class="xs">Constructor registration · 0 OpenSSL Mac</text>
+
+      <rect x="16" y="312" width="288" height="62" rx="8" class="llvm"/>
+      <text x="160" y="338" text-anchor="middle" class="b">72 KB macOS / 61.9 KB Linux</text>
+      <text x="160" y="359" text-anchor="middle" class="xs">912 B static __bss (1,817x smaller)</text>
+    </svg>
+  </div>
+  <figcaption>Codecs, formats, web routing, package solving, and all <code>tools/*.jyt</code> scripts compile from pure Jayotee (<span class="pill good">works today</span>); C owns only the modular 7-member ThinLTO <code>libhey_rt.a</code> archive and Operating System (OS) Platform Abstraction Layer (PAL).</figcaption>
+</figure>
+
+<h2 id="the-portable-string-keeps-its-16-bytes-it-costs-one-mir-abi-family-and-some-bootstrap-speed" data-doc-purpose="Weigh how the 16-byte HeyStr travels across c-portable C seed calls vs native LLVM targets.">How does one C seed handle 16-byte Strings on Mac, Linux, and Windows?</h2>
+<p>A platform ABI decides how a 16-byte <code>HeyStr</code> — inline short UTF-8 text or a 4-byte prefix plus an 8-byte Simple Dynamic Strings (SDS) buffer pointer — crosses a function call: in two 64-bit registers on ARM64 (AAPCS64, Procedure Call Standard for the Arm 64-bit Architecture) and Linux x86-64 (System V AMD64), or by hidden pointer on Windows x64. If the committed C seed hardcoded ARM64 register pairs, it wouldn't compile on Windows or x86-64! Instead, MIR's <code>c-portable</code> target family passes <code>HeyStr</code> by value as a standard C struct, letting the host C11 compiler apply its own platform ABI:</p>
+
+<figure>
+  <svg viewBox="0 0 320 296" role="img" aria-labelledby="f3t f3d">
+    <title id="f3t">16-byte HeyStr layout and c-portable struct passing</title>
+    <desc id="f3d">16-byte HeyStr value in runtime/hey_str.h (works today): Short string packs 4B length + 12B inline UTF-8; Long string packs 4B length + 4B prefix + 8B tagged SDS pointer. Below: HeyMirLlvm spells target registers ([2 x i64] or Win64 pointer), while HeyMirC passes struct HeyStr so any C11 compiler applies the matching native ABI.</desc>
+    <rect x="6" y="6" width="308" height="284" rx="10" class="box"/>
+    <text x="18" y="28" class="b">HeyStr: 16 Bytes Everywhere</text>
+    <text x="18" y="47" class="xs b">works today · runtime/hey_str.h</text>
+
+    <rect x="18" y="58" width="76" height="40" rx="5" class="mir"/>
+    <text x="56" y="83" text-anchor="middle" class="mono b">len 4B</text>
+    <rect x="98" y="58" width="204" height="40" rx="5" class="llvm"/>
+    <text x="200" y="83" text-anchor="middle" class="mono">short: &lt;=12B inline text</text>
+
+    <rect x="18" y="106" width="76" height="40" rx="5" class="mir"/>
+    <text x="56" y="131" text-anchor="middle" class="mono b">len 4B</text>
+    <rect x="98" y="106" width="72" height="40" rx="5" class="c"/>
+    <text x="134" y="131" text-anchor="middle" class="mono">pfx 4B</text>
+    <rect x="174" y="106" width="128" height="40" rx="5" class="llvm"/>
+    <text x="238" y="131" text-anchor="middle" class="mono">SDS ptr 8B</text>
+
+    <rect x="18" y="160" width="284" height="54" rx="7" class="llvm"/>
+    <text x="28" y="182" class="b">HeyMirLlvm (target-exact):</text>
+    <text x="28" y="202" class="mono">[2 x i64] regs | win64 indirect</text>
+
+    <rect x="18" y="222" width="284" height="56" rx="7" class="c"/>
+    <text x="28" y="244" class="b">HeyMirC (c-portable seed):</text>
+    <text x="28" y="264" class="mono">HeyStr by value -&gt; host cc ABI!</text>
+  </svg>
+  <figcaption>One 5.8 MiB C seed compiles cleanly on macOS ARM64/x64, Linux x64/ARM64, and Windows x64 — and you don't pay a single extra instruction on Strings in LLVM-built programs.</figcaption>
+</figure>
+
+<div class="table-wrap">
+<table>
+  <thead><tr><th>Platform</th><th><code>HeyMirLlvm.jyt</code> Carrier</th><th><code>HeyMirC.jyt</code> (<code>HeyStr</code> by value)</th></tr></thead>
+  <tbody>
+    <tr><td>macOS &amp; Linux ARM64</td><td><code>[2 x i64]</code> (<code>aarch64-reg2</code>)</td><td>Two registers (<code>x0:x1</code>, AAPCS64)</td></tr>
+    <tr><td>macOS &amp; Linux x86-64</td><td><code>{ i64, i64 }</code> (<code>sysv-reg2</code>)</td><td>Two registers (<code>rdi:rsi</code>, SysV AMD64)</td></tr>
+    <tr><td>Windows x86-64</td><td>Indirect pointer (<code>win64-sret-indirect</code>)</td><td>Hidden reference (Microsoft x64 ABI)</td></tr>
+  </tbody>
+</table>
+</div>
+
+<h2 id="the-decisions" data-doc-purpose="Weigh why Jayotee prints verified MIR to C11 instead of bootstrapping from a prior release binary.">Why print verified MIR to C11 instead of downloading a prior binary?</h2>
+<div class="cards">
+  <div class="card decided">
+    <span class="pill decided">works today</span>
+    <h3><code>HeyMirC.jyt</code> is the permanent bootstrap</h3>
+    <p>Reads verified MIR alongside <code>HeyMirLlvm.jyt</code>; allowed us to delete Stage-0 C, legacy AST bundles, and <code>HeyC.jyt</code>.</p>
+  </div>
+  <div class="card decided">
+    <span class="pill decided">works today</span>
+    <h3>Two-unit 5.8 MiB seed in git</h3>
+    <p><code>jyt_selfc_pipeline.c.tar.xz</code> (4.5 MiB) + <code>jyt_resolve.c.tar.xz</code> (1.3 MiB) + <code>manifest.json</code>, unpacked in memory by <code>bootstrap.c</code>.</p>
+  </div>
+  <div class="card decided">
+    <span class="pill decided">works today</span>
+    <h3><code>c-portable</code> ABI in MIR</h3>
+    <p>Keeps seed function declarations 100% ABI-compatible with the modular 7-member <code>libhey_rt.a</code> runtime across ARM64, SysV x64, and Win64.</p>
+  </div>
+  <div class="card dropped">
+    <h3>Not chosen: bootstrapping from the previous binary release</h3>
+    <p>Go's approach was not chosen because any compiler-used feature would wait a full release cycle, whereas the in-repo C seed refreshes atomically in one commit.</p>
+  </div>
+</div>
+
+<h2 id="optional-the-details" data-doc-purpose="Compare seed sizes with Lean 4, Zig, Nim, OCaml, and Go, and inspect manifest checks.">Optional details: how Jayotee's 5.8 MiB seed compares to other self-hosted compilers</h2>
+<details>
+  <summary>Seed size &amp; fixed-point comparison across languages</summary>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>Compiler</th><th>Committed Seed</th><th>Checked-In Size</th><th>Verification Gate</th></tr></thead>
+    <tbody>
+      <tr><td><strong>Jayotee (0.99.617a)</strong></td><td>2 C11 archives from verified MIR + <code>bootstrap.c</code></td><td><strong>5.8 MiB</strong> (65.1 MB raw C)</td><td><code>stage2 == stage3</code> SHA-256 + <code>jayotee build-self</code></td></tr>
+      <tr><td>Lean 4</td><td>Generated C for compiler, stdlib &amp; Lake</td><td>~654 MB (2,630 files)</td><td><code>stage3 == stage2</code></td></tr>
+      <tr><td>Zig</td><td><code>zig1.wasm.zst</code> + <code>wasm2c</code> C interpreter</td><td>~637 KB (<code>.zst</code>)</td><td><code>zig4 == zig3</code></td></tr>
+      <tr><td>Nim</td><td><code>csources_v2</code> per-OS/CPU C snapshots</td><td>~32.7 MB/target (1.87 GB repo)</td><td>Fixed-point rebuild</td></tr>
+      <tr><td>OCaml</td><td><code>boot/ocamlc</code> bytecode image</td><td>~7.5 MB</td><td>Fixed-point bootstrap</td></tr>
+      <tr><td>Go</td><td>None committed (requires prior Go binary)</td><td>0 B in git</td><td>Reproducible toolchain build</td></tr>
+    </tbody>
+  </table>
+  </div>
+</details>
+
+<details>
+  <summary>What <code>seed/manifest.json</code> locks down</summary>
+  <p><code>seed/manifest.json</code> (schema v3) records the exact runtime <code>abi_id</code>, <code>hey_version</code>, producer LLVM SHA-256, <code>c-portable</code> target profile, <code>stdlib:Xz</code> compressor version, and per-unit <code>source_sha256</code>, <code>ordered_mir_sha256</code>, <code>c_sha256</code>, and <code>file_sha256</code>. Before invoking <code>cc</code>, <code>bootstrap.c</code> verifies both <code>seed/SHA256SUMS</code> and every decompressed byte stream, scrubbing foreign <code>JAYOTEE_*</code> environment variables so another checkout on your machine won't ever taint a bootstrap build.</p>
+</details>
+
+<h2 id="sources" data-doc-purpose="Find the primary ABI specs, compiler papers, and repository files.">Sources</h2>
+<ul>
+  <li>Calling conventions: <a href="https://github.com/ARM-software/abi-aa/blob/main/aapcs64/aapcs64.rst">AAPCS64 (ARM64)</a> · <a href="https://gitlab.com/x86-psABIs/x86-64-ABI">System V AMD64 ABI</a> · <a href="https://learn.microsoft.com/en-us/cpp/build/x64-calling-convention">Microsoft x64 calling convention</a></li>
+  <li>Self-hosting designs: <a href="https://github.com/leanprover/lean4/blob/master/doc/dev/bootstrap.md">Lean 4 bootstrap</a> · <a href="https://ziglang.org/news/goodbye-cpp/">Zig: Goodbye to C++</a> · <a href="https://github.com/nim-lang/csources_v2">Nim csources_v2</a> · <a href="https://go.dev/blog/rebuild">Verified Go Toolchains</a> · Reinking et al., <a href="https://www.microsoft.com/en-us/research/wp-content/uploads/2021/06/perceus-pldi21.pdf">Perceus (PLDI 2021)</a></li>
+  <li>Jayotee repository owners: <code>bootstrap.c</code>, <code>runtime/jyt_xz_boot.h</code>, <code>runtime/jyt_runtime_bundle.c</code>, <code>seed/manifest.json</code>, <code>tools/jyt_bootstrap.jyt</code>, <code>tools/hey_bootstrap_seed.jyt</code>, <code>stdlib/HeyMirVerify.jyt</code>, <code>stdlib/HeyMirLlvm.jyt</code>, <code>stdlib/HeyMirC.jyt</code>. Companion: <a href="jayotee-compiler-from-source-to-native-1.html">Compiler 1: From source to native</a>.</li>
+</ul>
+
+<section class="notes" id="notes" aria-labelledby="notes-h">
+  <h2 id="notes-h" data-doc-purpose="Follow the commit notes attached to Jayotee's C-seed cutover.">Notes</h2>
+  <ol>
+    <li id="n1">Initial C bootstrap seed reaching byte-identical fixed point between generations B and C: <code>4c5b65</code>.</li>
+    <li id="n2">Early three-unit bring-up seed size baseline before pass linearizations and 2-unit consolidation: <code>90e383</code>.</li>
+    <li id="n3">Unified eight-stage native pipeline (<code>tools/jyt_selfc_pipeline.jyt</code>), linear pass updates, dynamic receiver Copy-on-Write (COW) fusion, and verified <code>stage2 == stage3</code> self-hosting in release 607a: <code>835943</code>.</li>
+    <li id="n4">Zero-bridge <code>stdlib/HeyMirC.jyt</code> verified-MIR C emitter and removal of Stage-0 C compiler files in release 608a: <code>4d905b</code>, <code>c91089</code>.</li>
+    <li id="n5">Pure-Jayotee <code>stdlib/*.jyt</code> over cached ThinLTO OS PAL bitcode and C-interpreter retirement in release 610a; Pure-C11 <code>bootstrap.c</code>, modular C11 runtime, and 2-unit 0.99.613a seed: <code>f92d7cc59</code>.</li>
+    <li id="n6">Modular 7-member ThinLTO <code>libhey_rt.a</code> archive using <code>__attribute__((constructor))</code> registration and lazy <code>__bss</code> heap init (<code>examples/hello.jyt --release</code>: 72 KB macOS arm64 / 912 B static <code>__bss</code>, 1,817&times; smaller than 1.58 MB; 63,408 B / 61.9 KB Linux x86-64 ELF), desktop macOS Apple Network framework + CommonCrypto with Mach-O <code>LC_LINKER_OPTION</code> auto-linking in <code>runtime/pal_net_tls.c</code>, LLVM 23.1.6 ORC LLJIT REPL via <code>runtime/pal_jit.c</code> (linked only into <code>build/jayotee-repl</code>), 0 Ruby files left in <code>tools/</code>, and 5.8 MiB 0.99.616a seed: <code>fe191d7d4</code>.</li>
+    <li id="n7">0.99.617a (tag <code>v0.99.617a</code>, commit <code>712bf6b4d</code>): pure-Jayotee CLI driver retiring ~6,000 lines of C and ~1,250 lines of shell wrappers, <code>jayotee build-self</code> for routine self-rebuilds, pure-Jayotee <code>BigInt</code> and <code>Http</code> parser helpers, refreshed <code>0.99.617a</code> fixpoint bootstrap seed, Linux runtime OpenSSL loading, and native Windows TLS.</li>
+  </ol>
+</section>
+</main>
+
+<footer>
+  <p>Read next: <a href="jayotee-compiler-from-source-to-native-1.html">Compiler 1: How the Jayotee compiler turns source into native code</a> · <a href="jayotee-compiler-cross-compile-targets-3.html">Compiler 3: Jayotee cross-compile targets</a> · <a href="jayotee-decisions.html">Every Jayotee decision</a></p>
+  <p class="site-copyright" style="margin-top:0.75rem;font-size:0.85rem;opacity:0.78">© 2014–2027 JayTeeSF. All rights reserved.</p>
+</footer>
+</div>
+</body>
+</html>

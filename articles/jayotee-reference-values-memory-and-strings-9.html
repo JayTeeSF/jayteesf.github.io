@@ -1,0 +1,772 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="article-date" content="2026-12">
+<meta name="jayotee-docs-group" content="compiler">
+<meta name="jayotee-docs-title" content="Values, memory and Strings">
+<meta name="jayotee-docs-purpose" content="Understand zero-copy actor message sharing, 16-byte German Strings, Perceus reuse, fused map upserts, stack promotion, out-of-bounds fail-fast, finite floats, and pure-Jayotee BigInt.">
+<meta name="jayotee-docs-rank" content="11.5">
+<meta name="article-bucket" content="reference">
+<meta name="article-index-rank" content="09">
+<meta name="article-index-desc" content="How Jayotee 0.99.617a keeps immutable values fast and safe: zero-copy actor sharing, fused map upserts, stack promotion, direct small-alloc classes, out-of-bounds fail-fast, finite floats, adjacent strings, pure-Jayotee BigInt, and 16-byte HeyStr.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="../assets/jayotee/favicon.ico">
+<link rel="apple-touch-icon" href="../assets/jayotee/apple-touch-icon.png">
+<meta property="og:image" content="https://www.jayteesf.com/assets/jayotee/jayotee-og-1200x630.png">
+<meta name="description" content="How Jayotee 0.99.617a keeps immutable values fast and safe: zero-copy actor send sharing, Copy-on-Write, fused map upserts, stack promotion, direct small-alloc classes, out-of-bounds fail-fast, finite floats, strict Int/Float, adjacent string literals, and pure-Jayotee BigInt.">
+<meta name="article-index-title" content="Reference 9: Jayotee values, memory and Strings">
+<title>Jayotee values, memory and Strings</title>
+<style>:root{--bg:#f7f6f2;--ink:#17181c;--mid:#3a3d46;--muted:#5b5f6a;--line:#d3d0c8;--surface:#ffffff;--surface2:#efede7;
+--link:#1d4fb8;--acc:#1d4fb8;--acc-bg:#e7eefc;--good:#17703a;--good-bg:#e3f3e8;--warn:#875700;--warn-bg:#fcf1d6;--bad:#a8261d;--bad-bg:#fbe7e4;--violet:#5a3a9c;--violet-bg:#efe9fb;
+--code-bg:#f0eee8;--code-fg:#17181c}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#121317;--ink:#ececf0;--mid:#cfd1d8;--muted:#a6a9b3;--line:#3b3d45;--surface:#1b1c21;--surface2:#24262c;
+--link:#93b4ff;--acc:#93b4ff;--acc-bg:#1d2843;--good:#82d69c;--good-bg:#183024;--warn:#efc56a;--warn-bg:#382d17;--bad:#ff958a;--bad-bg:#3a1e1b;--violet:#c9b3ff;--violet-bg:#2a2140;
+--code-bg:#1e1f25;--code-fg:#ececf0}}
+:root[data-theme="dark"]{--bg:#121317;--ink:#ececf0;--mid:#cfd1d8;--muted:#a6a9b3;--line:#3b3d45;--surface:#1b1c21;--surface2:#24262c;
+--link:#93b4ff;--acc:#93b4ff;--acc-bg:#1d2843;--good:#82d69c;--good-bg:#183024;--warn:#efc56a;--warn-bg:#382d17;--bad:#ff958a;--bad-bg:#3a1e1b;--violet:#c9b3ff;--violet-bg:#2a2140;
+--code-bg:#1e1f25;--code-fg:#ececf0}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.62 system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:hidden}
+.wrap{max-width:960px;margin:0 auto;padding:1.4rem 16px 4rem}
+a{color:var(--link);text-underline-offset:.16em}
+h1{font-size:clamp(1.9rem,5vw,2.7rem);line-height:1.12;margin:.3rem 0 .8rem}
+h2{font-size:1.48rem;line-height:1.24;margin:2.9rem 0 .55rem;padding-top:.6rem;border-top:1px solid var(--line)}
+h3{font-size:1.12rem;margin:1.75rem 0 .4rem}
+p,li{max-width:46rem}
+.kicker{color:var(--muted);font-size:.9rem;text-transform:uppercase;letter-spacing:.06em;margin:0}
+.lede{font-size:1.15rem;color:var(--mid)}
+.home{color:var(--muted);font-size:.9rem;text-decoration:none}
+code,pre{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.86em}
+code{background:var(--code-bg);color:var(--code-fg);padding:.08em .3em;border-radius:4px}
+p code,li code,td code{overflow-wrap:anywhere}
+pre{background:var(--code-bg);color:var(--code-fg);padding:.8rem 1rem;border-radius:8px;overflow-x:auto;line-height:1.45;border:1px solid var(--line)}
+pre code{background:none;padding:0;overflow-wrap:normal}
+pre.out{background:var(--surface2)}
+.cmd-label{font-size:.78rem;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;margin:.9rem 0 -.5rem}
+table{border-collapse:collapse;width:100%;margin:1rem 0;font-size:.93rem}
+th,td{border:1px solid var(--line);padding:.45rem .58rem;text-align:left;vertical-align:top}
+th{background:var(--surface2)}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+.tablewrap{overflow-x:auto}
+.badge{display:inline-block;font-size:.74rem;font-weight:650;padding:.08rem .5rem;border-radius:999px;white-space:nowrap;vertical-align:.08em;border:1px solid transparent}
+.b-works{background:var(--good-bg);color:var(--good);border-color:var(--good)}
+.b-partly{background:var(--warn-bg);color:var(--warn);border-color:var(--warn)}
+.b-decided{background:var(--acc-bg);color:var(--acc);border-color:var(--acc)}
+.b-proposed{background:var(--violet-bg);color:var(--violet);border-color:var(--violet)}
+.b-removing{background:var(--bad-bg);color:var(--bad);border-color:var(--bad)}
+.id{font-family:ui-monospace,Menlo,monospace;font-size:.78rem;color:var(--muted)}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:1rem 1.15rem;margin:1.1rem 0}
+.callout{border-left:4px solid var(--acc);background:var(--acc-bg);padding:.78rem 1.05rem;border-radius:0 8px 8px 0;margin:1.15rem 0}
+.callout.warn{border-color:var(--warn);background:var(--warn-bg)}
+.callout.bad{border-color:var(--bad);background:var(--bad-bg)}
+.callout.good{border-color:var(--good);background:var(--good-bg)}
+.callout.violet{border-color:var(--violet);background:var(--violet-bg)}
+.callout .ctag{display:block;font-size:.75rem;font-weight:750;text-transform:uppercase;letter-spacing:.05em;margin-bottom:.22rem}
+.callout.good .ctag{color:var(--good)}
+.callout.warn .ctag{color:var(--warn)}
+.callout.violet .ctag{color:var(--violet)}
+.callout .ctag{color:var(--acc)}
+.puzzle{border:2px dashed var(--violet);border-radius:12px;padding:.9rem 1.1rem;margin:1.3rem 0;background:var(--violet-bg)}
+.puzzle summary{cursor:pointer;font-weight:650;color:var(--violet)}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:1rem}
+.toc{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:.8rem 1.1rem;margin:1.1rem 0}
+.toc ol{margin:.3rem 0;padding-left:1.3rem}
+figure{margin:1.35rem 0;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:.85rem}
+figure svg{width:100%;max-width:360px;height:auto;display:block;margin:0 auto}
+figcaption{font-size:.88rem;color:var(--muted);margin-top:.55rem;max-width:none}
+.dual-svg{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,288px),1fr));gap:.85rem}
+.dual-svg svg{max-width:360px;background:var(--surface);border:1px solid var(--line);border-radius:10px}
+dl.terms dt{font-weight:650;margin-top:.6rem}
+dl.terms dd{margin:0 0 0 1rem;color:var(--mid)}
+svg text{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;fill:var(--ink)}
+svg .t-muted{fill:var(--muted)}
+svg .t-small{font-size:12px}
+svg .t-mono{font-family:ui-monospace,Menlo,monospace}
+svg .s-line{stroke:var(--line);fill:none}
+svg .s-ink{stroke:var(--ink);fill:none}
+svg .s-muted{stroke:var(--muted);fill:none}
+svg .f-surface{fill:var(--surface2);stroke:var(--line)}
+svg .f-good{fill:var(--good-bg);stroke:var(--good)}
+svg .f-warn{fill:var(--warn-bg);stroke:var(--warn)}
+svg .f-bad{fill:var(--bad-bg);stroke:var(--bad)}
+svg .f-acc{fill:var(--acc-bg);stroke:var(--acc)}
+svg .f-violet{fill:var(--violet-bg);stroke:var(--violet)}
+svg .solid-acc{fill:var(--acc)}
+svg .solid-good{fill:var(--good)}
+svg .solid-warn{fill:var(--warn)}
+svg .solid-bad{fill:var(--bad)}
+svg .solid-violet{fill:var(--violet)}
+svg .solid-muted{fill:var(--muted)}
+svg .k-acc{stroke:var(--acc)}
+svg .k-bad{stroke:var(--bad)}
+svg .k-good{stroke:var(--good)}
+svg .dash{stroke-dasharray:5 4}
+@media (max-width:600px){body{font-size:16px}th,td{padding:.35rem .42rem}figure{padding:.6rem}}
+.notes{margin-top:2.5rem;border-top:1px solid var(--line,#ddd);padding-top:.6rem;font-size:.88rem;color:var(--muted,#666)}
+.notes ol{padding-left:1.4rem}
+sup>a[href^="#n"]{text-decoration:none;font-size:.75em;padding:0 .1em}
+</style>
+<link rel="stylesheet" href="jayotee-docs-navigation.css">
+</head>
+<body>
+<nav class="jayotee-docs-nav" aria-label="Jayotee documentation"><a class="jayotee-nav-brand" href="jayotee-docs-index.html" aria-label="Jayotee home"><picture><source srcset="../assets/jayotee/jayotee-wordmark-dark-1200.png" media="(prefers-color-scheme: dark)"><img src="../assets/jayotee/jayotee-wordmark-300.png" alt="Jayotee" height="28"></picture></a><a href="jayotee-docs-index.html">← Jayotee docs index</a><span aria-hidden="true">·</span><a href="jayotee-guide-start-here-first-steps-1.html">Start here: First steps (Guide 1)</a></nav>
+<div class="wrap">
+<a class="home" href="index.html">&larr; Articles</a>
+<p class="kicker">Reference 9 of 11</p>
+<h1>If Jayotee values never change, how do updates, maps, and 16-byte Strings run in place?</h1>
+<p class="lede">You write <code>let next = {...doc, visits: 1}</code>, print <code>doc</code>, and see it didn't budge. Then you write <code>set counts = counts.put(word, counts[word] + 1)</code> inside a million-step loop and pause: if Jayotee values never mutate underneath a caller, didn't that loop just copy your thousand-key map a million times? It doesn't—and by the end of this page you'll be able to predict when any update runs in place, see how 16-byte Strings dodge the heap, and prove every allocation with live runtime counters.</p>
+
+<div class="callout good">
+<span class="ctag">Do this: a 10-second check on screen one</span>
+<p>Save these ten lines as <code>immutable.jyt</code> and run <code>jayotee immutable.jyt</code>. You'll see both originals stay untouched while the native binary finishes in milliseconds:</p>
+<p class="cmd-label">immutable.jyt</p>
+<pre data-example="runnable" data-file="immutable.jyt"><code>program
+  let fruit = {apples: 1}
+  let more = fruit.put(&#39;pears&#39;, 2)
+  let doc = {name: &#39;Ada&#39;}
+  let next = {...doc, visits: 1}
+  says fruit
+  says more
+  says doc
+  says next
+end</code></pre>
+<p class="cmd-label">What you'll see</p>
+<pre data-example="runnable" class="out"><code>$ jayotee immutable.jyt
+{&quot;apples&quot;:1}
+{&quot;apples&quot;:1,&quot;pears&quot;:2}
+{&quot;name&quot;:&quot;Ada&quot;}
+{&quot;name&quot;:&quot;Ada&quot;,&quot;visits&quot;:1}</code></pre>
+<p><code>fruit</code> and <code>doc</code> never changed, and <code>jayotee immutable.jyt</code> compiled that file straight to native machine code and cached it.</p>
+</div>
+
+<section class="aside" aria-labelledby="string-update">
+<h2 id="string-update" data-doc-purpose="Read the scoped String16, cached string hash, stack-allocated small records, hoisted loop checks, Perceus reuse, and scope-arena status.">What ships today, and what's decided next?</h2>
+<div class="tablewrap"><table>
+<thead><tr><th>Memory &amp; String mechanism</th><th>Status</th><th>What it means for your code</th></tr></thead>
+<tbody>
+<tr><td>16-byte inline <code>HeyStr</code> + Simple Dynamic String (SDS) backing + adjacent string literals + cached string hashes + fast ASCII <code>Text.lower</code>/<code>Text.upper</code></td><td><span class="badge b-works">Works today</span></td><td>Strings up to 12 UTF-8 bytes live directly in two 64-bit CPU registers (zero heap bytes, zero reference counts). Adjacent string literals (<code>'hello ' 'world'</code>) concatenate at compile time, longer strings cache their hash for fast map lookups, and sole-owned appends grow in linear time.</td></tr>
+<tr><td>Zero-copy actor sharing (<code>L-ACT-36</code>) + Perceus last-use moves, in-place spread reuse &amp; hoisted loop checks</td><td><span class="badge b-works">Works today</span></td><td>Sending a large Array, Map, or record between actors freezes-on-share with atomic reference counting or hands off directly via unique-owner move (zero deep copy!). Dead spread records reuse memory in place, and hot loops hoist uniqueness and bounds checks out of the loop body.</td></tr>
+<tr><td>Fused single-probe map upserts + scalar/tuple stack promotion + direct small-alloc classes + pure-Jayotee <code>BigInt</code></td><td><span class="badge b-works">Works today</span></td><td>Lookup-and-update patterns fuse into single-probe map upserts, non-escaping small records and tuples promote into CPU registers, known-size small objects call direct size-class allocators, and arbitrary-precision <code>BigInt</code> arithmetic helpers compile from pure Jayotee.</td></tr>
+<tr><td>Fail-fast value safety: out-of-bounds checks, finite floats, strict <code>Int</code>/<code>Float</code>, Ruby <code>.0</code> formatting &amp; <code>Secret</code> redaction</td><td><span class="badge b-works">Works today</span></td><td>Out-of-bounds reads on Lists, Strings, and Bytes fail fast instead of silently returning <code>nil</code>; floats stay strictly finite (never silent <code>Infinity</code> or <code>NaN</code>) and print with Ruby's clean formatting; <code>Int()</code>/<code>Float()</code> are strict with explicit parse helpers; and <code>Secret</code> prints <code>[REDACTED]</code>.</td></tr>
+<tr><td>Region-polymorphic scope arenas + 2-instruction per-thread bump resets + 64 KB fiber stacks + fiber reclaim</td><td><span class="badge b-works">Works today</span></td><td>Recursive builders allocate straight into a caller's bump arena and free everything at scope exit with zero per-node reference counting, while idle actor fibers reclaim stack pages back to the OS.</td></tr>
+</tbody></table></div>
+</section>
+
+<div class="toc"><strong>On this page</strong>
+<ol>
+<li><a href="#immutable">Values never change—so why doesn't a million-word loop copy a billion entries?</a></li>
+<li><a href="#cow">When does <code>put</code> write in place instead of copying?</a></li>
+<li><a href="#perceus">How does the compiler let go of the old name in time? (Perceus)</a></li>
+<li><a href="#strings">Where do Strings over 12 bytes live? (32-byte SDS + zero-copy Bytes)</a></li>
+<li><a href="#phases">How do short Strings skip the heap completely? (16-byte HeyStr)</a></li>
+<li><a href="#maps">How do integers, maps, and arrays stay unboxed in hot loops?</a></li>
+<li><a href="#regions">How do Goose regions and zero-RC bump arenas bulk-free scratch memory?</a></li>
+<li><a href="#allocator">Where do small heap blocks go, and when do idle workers give Random-Access Memory (RAM) back?</a></li>
+<li><a href="#watch">How do you watch in-place writes vs copies in your own code?</a></li>
+</ol></div>
+
+<figure>
+<svg viewBox="0 0 320 264" role="img" aria-labelledby="yh9t yh9d">
+<title id="yh9t">You are here: five memory layers covered on this page</title>
+<desc id="yh9d">Top to bottom: 1. Immutable values and Copy-on-Write (sections 1-2, works today); 2. Perceus SSA-MIR last-use move and O(1) retain (section 3, works today); 3. 16-byte HeyStr inline registers and 32-byte SDS blocks (sections 4-5, works today); 4. Unboxed i64, 63-bit SMI, SIMD SwissTable maps, and Goose zero-RC TLS bump arenas (sections 6-7, works today); 5. 27-class HeySmallHeap and allocations() counters (sections 8-9, works today).</desc>
+<rect x="8" y="8" width="304" height="42" rx="8" class="f-acc"/>
+<text x="18" y="27" font-size="14" font-weight="700">1–2. Immutable + COW (refs == 1)</text>
+<text x="18" y="43" font-size="12" class="t-muted">works today · share cheap, write in place</text>
+<rect x="8" y="58" width="304" height="42" rx="8" class="f-acc"/>
+<text x="18" y="77" font-size="14" font-weight="700">3. Perceus SSA-MIR Lifetimes</text>
+<text x="18" y="93" font-size="12" class="t-muted">works today · last-use move · O(1) box_retain</text>
+<rect x="8" y="108" width="304" height="42" rx="8" class="f-good"/>
+<text x="18" y="127" font-size="14" font-weight="700">4–5. 16B HeyStr &amp; 32B SDS</text>
+<text x="18" y="143" font-size="12" class="t-muted">works today · 0–12B inline in 2 registers</text>
+<rect x="8" y="158" width="304" height="46" rx="8" class="f-violet"/>
+<text x="18" y="177" font-size="14" font-weight="700">6–7. Flat Maps &amp; Goose Arenas</text>
+<text x="18" y="195" font-size="12" class="t-muted">works today · 2-op TLS zero-RC + 16-way SIMD</text>
+<rect x="8" y="212" width="304" height="42" rx="8" class="f-surface"/>
+<text x="18" y="231" font-size="14" font-weight="700">8–9. 27-Class Heap &amp; Live Counters</text>
+<text x="18" y="247" font-size="12" class="t-muted">works today · worker-park page release</text>
+</svg>
+<figcaption>Map of this page: from what your Jayotee code sees at the top to how the runtime places bytes in registers, arenas, and 64 KiB pages underneath.</figcaption>
+</figure>
+
+<div class="card"><strong>Plain-English glossary</strong>
+<dl class="terms">
+<dt>Reference Count (RC)</dt><dd>An integer header on a heap block tracking how many live places still hold it. When it hits 0, the memory returns immediately—no stop-the-world garbage collector.</dd>
+<dt>Copy-on-Write (COW)</dt><dd>Share one block across bindings for free; copy only when someone asks for a modified value <em>and</em> another binding can still see the original (<code>refs &gt; 1</code>).</dd>
+<dt>SSA-MIR (Static Single Assignment Middle Intermediate Representation)</dt><dd>Stages 4–8 of Jayotee's native compiler (<code>HeyMirSsa.jyt</code>, <code>HeyMirFacts.jyt</code>, <code>HeyMirPhysical.jyt</code>, <code>HeyMirLiveness.jyt</code>, <code>HeyMirOwnership.jyt</code>, <code>HeyMirVerify.jyt</code>), where register unboxing, zero-RC borrows, Perceus reuse, and scope arenas are decided and machine-checked (<a href="jayotee-compiler-from-source-to-native-1.html#ownership">Compiler 1</a>).</dd>
+<dt>Last use</dt><dd>The final instruction in a function that reads a variable. Right after that instruction, the compiler can hand the value's ownership straight into an update.</dd>
+</dl></div>
+
+<h2 id="immutable" data-doc-purpose="Understand value immutability and why sole-owned loops stay O(n).">1. Values never change—so why doesn't a million-word loop copy a billion entries? <span class="badge b-works">Works today</span></h2>
+<p>Every Jayotee value—number, <code>String</code>, <code>Array</code>, <code>Map</code>, record, or <code>Bytes</code>—is immutable. Calling <code>put</code>, <code>push</code>, <code>merge</code>, or spread <code>{...doc, visits: 1}</code> won't alter what another caller holds. And in <strong>0.99.617a</strong>, sending a large container between actors (<a href="jayotee-decisions.html"><code>L-ACT-36</code></a>) never deep-copies the whole structure: if the sender is the sole owner and done with it, the runtime moves the pointer straight across; if the sender keeps a reference, the container freezes-on-share with an atomic reference count so both actors read the same memory safely without data races.</p>
+<p>Take the line you'll write every week when counting events or words:</p>
+<pre data-example="fragment" data-needs="one line from the program below"><code>set counts = counts.put(word, counts[word] + 1)</code></pre>
+<p>If <code>put</code> cloned the whole 1,000-entry map on every step, counting 1,000,000 words would copy a billion entries. Let's measure what happens instead:</p>
+<p class="cmd-label">count.jyt: count a million words over a 1,000-word vocabulary</p>
+<pre data-example="runnable" data-file="count.jyt"><code>import &#39;stdlib:Cli&#39;
+import &#39;stdlib:Text&#39;
+import &#39;stdlib:Time&#39;
+
+fn count_words(n)
+  let counts = {}
+  let i = 0
+  while i &lt; n
+    let word = &#39;w&#39; + (i % 1000)
+    if counts.has?(word)
+      set counts = counts.put(word, counts[word] + 1)
+    else
+      set counts = counts.put(word, 1)
+    end
+    set i = i + 1
+  end
+  return counts
+end
+
+program
+  let n = Text.parse_int(Cli.args()[0])
+  let started = Time.now_ns()
+  let counts = count_words(n)
+  says counts[&#39;w7&#39;]
+  says Time.ns_to_ms(Time.elapsed_ns(started))
+end</code></pre>
+<p class="cmd-label">Run (recorded timing on Apple M3 Pro; see Note 1)</p>
+<pre data-example="fragment" data-needs="a timing run with macOS /usr/bin/time; the numbers depend on the machine"><code>$ jayotee build count.jyt -o count &amp;&amp; /usr/bin/time -l ./count 250000   # and 500000, 1000000</code></pre>
+<div class="tablewrap"><table><tr><th class="num">n</th><th>Printed (count of w7, ms)</th><th class="num">Instructions</th><th class="num">Per word</th><th class="num">Peak memory</th></tr>
+<tr><td class="num">250,000</td><td><code>250</code>, <code>19</code></td><td class="num">414,437,219</td><td class="num">1,658</td><td class="num">1.5 MB</td></tr>
+<tr><td class="num">500,000</td><td><code>500</code>, <code>38</code></td><td class="num">812,506,086</td><td class="num">1,625</td><td class="num">1.5 MB</td></tr>
+<tr><td class="num">1,000,000</td><td><code>1000</code>, <code>74</code></td><td class="num">1,609,356,413</td><td class="num">1,609</td><td class="num">1.5 MB</td></tr></table></div>
+<p><strong>Zero map copies.</strong> Double the words and you double the instructions (~1,609 instructions per word), while peak resident memory stays flat at 1.5 MB (182,328-byte binary; <a href="#n1">Note 1</a>). Even better, switching that 3-probe <code>has?</code> + <code>[]</code> + <code>put</code> pattern to single-probe <code>Map.increment(counts, word, 1)</code> cuts two-thirds of the hash probes too (<a href="#maps">section 6</a>).</p>
+
+<div class="puzzle"><strong>What would you predict?</strong> Keep the exact same loop, add <code>let before = counts</code> right before the <code>if</code>, and read <code>len(before)</code> right after the <code>put</code>. How much slower does each word get?
+<pre data-example="runnable" data-file="append.jyt"><code>import &#39;stdlib:Cli&#39;
+import &#39;stdlib:Text&#39;
+import &#39;stdlib:Time&#39;
+
+fn count_keeping_old(n)
+  let counts = {}
+  let sizes = 0
+  let i = 0
+  while i &lt; n
+    let word = &#39;w&#39; + (i % 1000)
+    let before = counts
+    if counts.has?(word)
+      set counts = counts.put(word, counts[word] + 1)
+    else
+      set counts = counts.put(word, 1)
+    end
+    set sizes = sizes + len(before)
+    set i = i + 1
+  end
+  return counts
+end
+
+program
+  let n = Text.parse_int(Cli.args()[0])
+  let started = Time.now_ns()
+  let counts = count_keeping_old(n)
+  says counts[&#39;w7&#39;]
+  says Time.ns_to_ms(Time.elapsed_ns(started))
+end</code></pre>
+<details><summary>Show the measurement</summary>
+<div class="tablewrap"><table><tr><th class="num">n</th><th>Printed</th><th class="num">Instructions</th><th class="num">Per word</th></tr>
+<tr><td class="num">25,000</td><td><code>25</code>, <code>539</code></td><td class="num">11,597,876,988</td><td class="num">463,915</td></tr>
+<tr><td class="num">50,000</td><td><code>50</code>, <code>1067</code></td><td class="num">23,409,854,804</td><td class="num">468,197</td></tr>
+<tr><td class="num">100,000</td><td><code>100</code>, <code>2150</code></td><td class="num">47,037,189,247</td><td class="num">470,372</td></tr></table></div>
+<p>About <strong>290&times;</strong> more instructions per word (<a href="#n1">Note 1</a>). Because <code>before</code> is still read <em>after</em> <code>counts.put(...)</code>, the map has two live owners during the write, so the runtime copies all 1,000 entries to protect <code>before</code>. You pay for copying only at the exact point where two bindings simultaneously observe different versions.</p></details></div>
+
+<h2 id="cow" data-doc-purpose="See how sharing and copy-on-write interact.">2. When does <code>put</code> write in place instead of copying? <span class="badge b-works">Works today</span></h2>
+<p>Heap-backed maps, arrays, records, and owned long-String SDS blocks (over 12 bytes) carry an atomic reference count. Sharing one bumps that count in O(1); updating one passes through a single runtime Copy-on-Write (COW) uniqueness barrier with acquire synchronization when <code>refs == 1</code>, so any prior cross-thread readers finish before an in-place mutation begins:</p>
+
+<figure>
+<div class="dual-svg">
+<svg viewBox="0 0 320 238" role="img" aria-labelledby="r1at r1ad">
+<title id="r1at">Shared block (refs = 2): put copies before writing</title>
+<desc id="r1ad">Works today: when both counts and before point to {a: 1, b: 2}, refs is 2. Calling put(counts, 'c', 3) allocates a fresh copy {a: 1, b: 2, c: 3} with refs = 1 so before still sees {a: 1, b: 2}.</desc>
+<rect x="6" y="6" width="308" height="226" rx="10" class="f-surface"/>
+<text x="18" y="28" font-size="14" font-weight="700">Shared: refs = 2 (works today)</text>
+<rect x="18" y="42" width="84" height="30" rx="6" class="f-acc"/><text x="60" y="62" font-size="13" text-anchor="middle" class="t-mono">counts</text>
+<rect x="18" y="82" width="84" height="30" rx="6" class="f-acc"/><text x="60" y="102" font-size="13" text-anchor="middle" class="t-mono">before</text>
+<line x1="102" y1="57" x2="146" y2="70" class="s-ink" stroke-width="1.6"/>
+<line x1="102" y1="97" x2="146" y2="84" class="s-ink" stroke-width="1.6"/>
+<rect x="148" y="50" width="152" height="54" rx="8" class="f-warn"/>
+<text x="224" y="72" font-size="13" font-weight="700" text-anchor="middle">refs = 2 (shared)</text>
+<text x="224" y="92" font-size="13" text-anchor="middle" class="t-mono">{a: 1, b: 2}</text>
+<text x="18" y="136" font-size="13" class="t-mono">put(counts, 'c', 3) -&gt;</text>
+<rect x="18" y="148" width="282" height="70" rx="8" class="f-bad"/>
+<text x="159" y="172" font-size="14" font-weight="700" text-anchor="middle">before can still see old map</text>
+<text x="159" y="193" font-size="13" text-anchor="middle" class="t-mono">new block (refs = 1): {a:1, b:2, c:3}</text>
+<text x="159" y="210" font-size="12" text-anchor="middle" class="t-muted">copies entries to keep before intact</text>
+</svg>
+<svg viewBox="0 0 320 238" role="img" aria-labelledby="r1bt r1bd">
+<title id="r1bt">Unique block (refs = 1): put mutates in place</title>
+<desc id="r1bd">Works today: when only counts points to {a: 1, b: 2}, refs is 1. Calling put(counts, 'c', 3) writes 'c': 3 straight into the same heap block with zero copying.</desc>
+<rect x="6" y="6" width="308" height="226" rx="10" class="f-surface"/>
+<text x="18" y="28" font-size="14" font-weight="700">Unique: refs = 1 (works today)</text>
+<rect x="18" y="62" width="84" height="30" rx="6" class="f-acc"/><text x="60" y="82" font-size="13" text-anchor="middle" class="t-mono">counts</text>
+<line x1="102" y1="77" x2="146" y2="77" class="s-ink" stroke-width="1.6"/>
+<rect x="148" y="50" width="152" height="54" rx="8" class="f-good"/>
+<text x="224" y="72" font-size="13" font-weight="700" text-anchor="middle">refs = 1 (sole owner)</text>
+<text x="224" y="92" font-size="13" text-anchor="middle" class="t-mono">{a: 1, b: 2}</text>
+<text x="18" y="136" font-size="13" class="t-mono">put(counts, 'c', 3) -&gt;</text>
+<rect x="18" y="148" width="282" height="70" rx="8" class="f-good"/>
+<text x="159" y="172" font-size="14" font-weight="700" text-anchor="middle">Nobody else holds this block</text>
+<text x="159" y="193" font-size="13" text-anchor="middle" class="t-mono">same block (refs = 1): {a:1, b:2, c:3}</text>
+<text x="159" y="210" font-size="12" text-anchor="middle" class="t-muted">0 entry copies · mutates in place</text>
+</svg>
+</div>
+<figcaption>Figure 1. Copy-on-write is on by default<sup><a href="#n2">2</a></sup>. Because every in-place mutation funnels through one uniqueness check, setting <code>JAYOTEE_RC_COW=0</code> or the falsification switches in <a href="jayotee-reference-performance-10.html#honest">Performance §3</a> tests the contract directly.</figcaption>
+</figure>
+
+<h2 id="perceus" data-doc-purpose="Understand last-use release and in-place update plans.">3. How does the compiler let go of the old name in time? (Perceus) <span class="badge b-works">Works today</span></h2>
+<p>Checking <code>refs == 1</code> at runtime only helps if the old local variable lets go <em>before</em> <code>put</code> runs! If the function frame didn't release <code>counts</code> until <code>return</code>, <code>refs</code> would still be 2 inside <code>put</code> and every iteration would copy anyway. You'd pay for a copy nobody ever reads.</p>
+<p>Jayotee solves this in Stages 7–8 of the compiler (<code>HeyMirLiveness.jyt</code>, <code>HeyMirOwnership.jyt</code>, and the independent auditor <code>HeyMirVerify.jyt</code>; <a href="jayotee-compiler-from-source-to-native-1.html#ownership">Compiler 1 §7–§8</a>), adapting the Perceus algorithm (Reinking, Xie, de Moura, and Leijen, PLDI 2021, used in Koka and Lean 4):</p>
+
+<figure>
+<div class="dual-svg">
+<svg viewBox="0 0 320 226" role="img" aria-labelledby="r2at r2ad">
+<title id="r2at">Naive scope-end drop: O(n squared) copies</title>
+<desc id="r2ad">If the frame keeps holding the old map until the end of the block, refs is 2 during put, forcing copy 1, copy 2, copy 3, copy 4 across iterations (O(n squared) work).</desc>
+<rect x="6" y="6" width="308" height="214" rx="10" class="f-bad"/>
+<text x="18" y="28" font-size="14" font-weight="700">Without last-use move: refs = 2</text>
+<rect x="18" y="44" width="62" height="32" rx="5" class="f-surface"/><text x="49" y="65" font-size="13" text-anchor="middle">copy 1</text>
+<rect x="86" y="44" width="68" height="32" rx="5" class="f-surface"/><text x="120" y="65" font-size="13" text-anchor="middle">copy 2</text>
+<rect x="160" y="44" width="74" height="32" rx="5" class="f-surface"/><text x="197" y="65" font-size="13" text-anchor="middle">copy 3</text>
+<rect x="240" y="44" width="62" height="32" rx="5" class="f-surface"/><text x="271" y="65" font-size="13" text-anchor="middle">...n</text>
+<text x="18" y="104" font-size="13">Frame holds old <tspan class="t-mono">counts</tspan> across <tspan class="t-mono">put</tspan></text>
+<text x="18" y="126" font-size="13">Every step clones growing table</text>
+<rect x="18" y="146" width="284" height="58" rx="7" class="f-surface"/>
+<text x="160" y="172" font-size="14" font-weight="700" text-anchor="middle" style="fill:var(--bad)">n steps cost O(n²) copies</text>
+<text x="160" y="192" font-size="12" text-anchor="middle" class="t-muted">240–280 s before MIR argument-order fix</text>
+</svg>
+<svg viewBox="0 0 320 226" role="img" aria-labelledby="r2bt r2bd">
+<title id="r2bt">Perceus SSA-MIR move and O(1) retain: O(n) in place</title>
+<desc id="r2bd">Works today: HeyMirOwnership reads counts[word] first, moves counts into put at its last use so refs stays 1, emits O(1) box_retain at shared boundaries (0 value_clone), and reuses dead cells in place.</desc>
+<rect x="6" y="6" width="308" height="214" rx="10" class="f-good"/>
+<text x="18" y="28" font-size="14" font-weight="700">Perceus SSA-MIR (works today)</text>
+<rect x="18" y="44" width="284" height="38" rx="6" class="f-surface"/>
+<text x="160" y="68" font-size="13" font-weight="700" text-anchor="middle" class="t-mono">move counts -&gt; _take_receiver</text>
+<text x="18" y="106" font-size="13">1. Read <tspan class="t-mono">counts[word]</tspan> finishes first</text>
+<text x="18" y="126" font-size="13">2. Sole credit moves into <tspan class="t-mono">put</tspan> (refs = 1)</text>
+<rect x="18" y="146" width="284" height="58" rx="7" class="f-surface"/>
+<text x="160" y="171" font-size="14" font-weight="700" text-anchor="middle" style="fill:var(--good)">1 block · O(n) · 0 value_clone</text>
+<text x="160" y="191" font-size="12" text-anchor="middle" class="t-muted">O(1) box_retain · 0.47 s on 1M-item count</text>
+</svg>
+</div>
+<figcaption>Figure 2. How <code>HeyMirOwnership.jyt</code> turns immutable updates into in-place writes, checked along every branch, loop edge, and unwind path by <code>HeyMirVerify.jyt</code><sup><a href="#n3">3</a></sup>.</figcaption>
+</figure>
+
+<div class="grid2">
+<div class="card"><strong>1. Release or move at last use.</strong> As soon as a variable's final read finishes (even inside another argument of the same call, like <code>counts.put(k, counts[k] + 1)</code><sup><a href="#n5">5</a></sup>), SSA-MIR hands its single ownership credit straight into the update so <code>refs</code> stays 1.</div>
+<div class="card"><strong>2. O(1) retain instead of deep clones.</strong> Passing a shared boxed value into a consuming parameter emits a single O(1) reference-count bump — with zero deep-copy clone calls emitted across the compiler<sup><a href="#n3">3</a></sup>.</div>
+<div class="card"><strong>3. Zero-RC owner-scoped borrows.</strong> Read-only parameters and interior string or byte slices track their backing owner across basic blocks and joins, executing zero atomic retains or drops while that owner stays live.</div>
+<div class="card"><strong>4. In-place cell and spread reuse.</strong> When a unique record dies right before a same-size allocation (zero live loans) — including functional object spreads like <code>{...rec, field: v}</code> — its memory is recycled in place, holding functional-update RAM flat at 1&times; (19&times; faster on a 40,000-step update prototype).</div>
+</div>
+
+<h2 id="strings" data-doc-purpose="Understand the SDS backing used by owned and static long Strings.">4. Where do Strings over 12 bytes live? (32-byte SDS + zero-copy Bytes) <span class="badge b-works">Works today</span></h2>
+<p>Short Strings (0–12 UTF-8 bytes) don't touch the heap (<a href="#phases">section 5</a>). When a <code>String</code> is longer than 12 bytes, owned and static values point to a single contiguous Simple Dynamic String (SDS, popularized by Redis) allocation: a 32-byte header (carrying a cached 30-bit hash so repeated map lookups never re-hash the bytes) followed immediately by the UTF-8 payload, geometric slack capacity, and a trailing <code>\0</code> byte for C boundaries. Long literals aren't freed because their reference count starts immortal (2<sup>62</sup>).</p>
+
+<figure>
+<svg viewBox="0 0 320 264" role="img" aria-labelledby="r3t r3d">
+<title id="r3t">32-byte SDS backing block for long Strings (&gt; 12 bytes)</title>
+<desc id="r3d">Works today in struct HeyStringBacking: bytes 0..7 refs (atomic count, or 2^62 immortal for literals); bytes 8..15 base; bytes 16..23 length (e.g. 19); bytes 24..31 capacity + origin/region flags; byte 32 onward holds UTF-8 bytes "hello, long world!\n", slack capacity, and trailing \0. HeyStr points directly to byte 32.</desc>
+<rect x="6" y="6" width="308" height="252" rx="10" class="f-surface"/>
+<text x="18" y="28" font-size="14" font-weight="700">Long String SDS Block (works today)</text>
+<text x="18" y="45" font-size="12" class="t-muted">32-byte header + inline UTF-8 bytes + \0</text>
+<rect x="18" y="56" width="138" height="34" rx="5" class="f-acc"/>
+<text x="87" y="78" font-size="13" text-anchor="middle" class="t-mono">0..7: refs (RC)</text>
+<rect x="164" y="56" width="138" height="34" rx="5" class="f-acc"/>
+<text x="233" y="78" font-size="13" text-anchor="middle" class="t-mono">8..15: base</text>
+<rect x="18" y="96" width="138" height="34" rx="5" class="f-acc"/>
+<text x="87" y="118" font-size="13" text-anchor="middle" class="t-mono">16..23: length=19</text>
+<rect x="164" y="96" width="138" height="34" rx="5" class="f-acc"/>
+<text x="233" y="118" font-size="13" text-anchor="middle" class="t-mono">24..31: cap+flags</text>
+<rect x="18" y="142" width="234" height="44" rx="6" class="f-good"/>
+<text x="135" y="162" font-size="13" font-weight="700" text-anchor="middle" class="t-mono">"hello, long world!\n"</text>
+<text x="135" y="179" font-size="12" text-anchor="middle" class="t-muted">byte 32 &larr; HeyStr ptr + slack</text>
+<rect x="258" y="142" width="44" height="44" rx="6" class="f-warn"/>
+<text x="280" y="169" font-size="13" font-weight="700" text-anchor="middle" class="t-mono">\0</text>
+<text x="18" y="212" font-size="13">• <tspan font-weight="700">OWNED:</tspan> atomic RC; appends in slack if refs=1</text>
+<text x="18" y="232" font-size="13">• <tspan font-weight="700">STATIC:</tspan> refs = 2^62 (immortal literal, 0 free)</text>
+<text x="18" y="249" font-size="12" class="t-muted">Embedded \0 bytes allowed; C boundary checks NUL</text>
+</svg>
+<figcaption>Figure 3. One contiguous heap block holds both the 32-byte SDS header and the bytes. Long string literals live in static storage (<code>refs = 2<sup>62</sup></code>) and are never freed.</figcaption>
+</figure>
+
+<p>Because a sole-owned SDS block grows geometrically and keeps slack capacity, building a multi-megabyte string with <code>+</code> inside a loop runs in linear O(n) time instead of quadratic O(n<sup>2</sup>) copying<sup><a href="#n4">4</a></sup>:</p>
+<p class="cmd-label">append.jyt: build a long String with +</p>
+<pre data-example="runnable" data-file="append.jyt"><code>import &#39;stdlib:Cli&#39;
+import &#39;stdlib:Text&#39;
+import &#39;stdlib:Time&#39;
+
+fn build(n)
+  let out = &#39;&#39;
+  let i = 0
+  while i &lt; n
+    set out = out + &#39;line &#39; + i + &quot;\n&quot;
+    set i = i + 1
+  end
+  return out
+end
+
+program
+  let n = Text.parse_int(Cli.args()[0])
+  let started = Time.now_ns()
+  let text = build(n)
+  says len(text)
+  says Time.ns_to_ms(Time.elapsed_ns(started))
+end</code></pre>
+<p class="cmd-label">Run (recorded timing on Apple M3 Pro; see Note 1)</p>
+<pre data-example="fragment" data-needs="a timing run with macOS /usr/bin/time; the numbers depend on the machine"><code>$ jayotee build append.jyt -o append &amp;&amp; /usr/bin/time -l ./append 250000   # and 500000, 1000000</code></pre>
+<div class="tablewrap"><table><tr><th class="num">n lines</th><th>Printed (length, ms)</th><th class="num">Instructions</th><th class="num">Peak memory</th></tr>
+<tr><td class="num">250,000</td><td><code>2888890</code>, <code>10</code></td><td class="num">205,196,577</td><td class="num">5.4 MB</td></tr>
+<tr><td class="num">500,000</td><td><code>5888890</code>, <code>21</code></td><td class="num">394,272,120</td><td class="num">8.4 MB</td></tr>
+<tr><td class="num">1,000,000</td><td><code>11888890</code>, <code>40</code></td><td class="num">774,082,565</td><td class="num">14.4 MB</td></tr></table></div>
+
+<div class="callout warn">
+<span class="ctag">Watch out: fail-fast value safety, adjacent strings &amp; Secret values (works today in 0.99.617a)</span>
+<p>In <strong>0.99.617a</strong>, silent traps fail cleanly instead of hiding bugs: reading past the end of a <code>List</code>, <code>String</code>, or <code>Bytes</code> fails fast instead of returning <code>nil</code> silently (use explicit safe read helpers when you want an optional lookup); floats stay strictly finite (never silent <code>Infinity</code> or <code>NaN</code>) and print with Ruby's clean formatting (including trailing <code>.0</code>); and <code>Int(s)</code> / <code>Float(s)</code> conversions are strict, with explicit parse helpers when parsing untrusted input. Adjacent string literals (<code>'hello ' 'world'</code>) concatenate automatically at compile time alongside an advisory warning, while zero-box string operations and native ASCII <code>Text.lower</code>/<code>Text.upper</code> keep common transforms off the heap. For API keys and passwords, <code>Secret.wrap(s)</code> / <code>Secret.expose(s)</code> (<span class="badge b-works">Works today</span>) ensures <code>says</code>, <code>inspect</code>, <code>Json.encode</code>, and crash logs redact secrets and compare them in constant time.</p>
+</div>
+
+<h3>Zero-copy <code>Bytes</code> views &amp; offset parsing <span class="badge b-works">Works today</span></h3>
+<p>When you're scanning multi-megabyte files or network frames, <code>Bytes</code> gives you immutable binary buffers backed by a reference-counted byte array or read-only <code>mmap</code> (<code>Files.map_readonly</code>). <code>Bytes.slice</code> shares the parent block in O(1) (one RC bump, zero byte copies), and offset helpers parse numbers without allocating per-line strings:</p>
+<ul>
+<li><code>Bytes.each_line(buf, line_fn)</code> finds newlines with <code>memchr</code> and passes integer <code>[start, end_off)</code> offsets with zero slice allocation, while <code>Streams.fold_lines</code> and <code>Streams.each_line</code> scan file and socket streams without building intermediate line arrays;</li>
+<li><code>Bytes.parse_int_slice(buf, offset, length)</code> and <code>Bytes.parse_fixed_slice(buf, offset, length, scale)</code> parse integers or fixed-point tenths straight from offsets;</li>
+<li><code>Bytes.slice_equals?(buf, offset, needle_bytes)</code> compares spans in place.</li>
+</ul>
+<p class="cmd-label">bytes.jyt</p>
+<pre data-example="runnable" data-file="bytes.jyt"><code>import &#39;stdlib:Bytes&#39;
+
+program
+  let data = Bytes.from_text(&#39;station;12.5&#39;, &#39;utf-8&#39;)
+  let name = Bytes.slice(data, 0, 7)
+  says len(data)
+  says Bytes.decode(name, &#39;utf-8&#39;)
+  says Bytes.find_byte(data, 59, 0)
+end</code></pre>
+<p class="cmd-label">What you'll see</p>
+<pre data-example="runnable" class="out"><code>$ jayotee bytes.jyt
+12
+station
+7</code></pre>
+
+<h2 id="phases" data-doc-purpose="Read the 16-byte String layout and storage classes.">5. How do short Strings skip the heap completely? (16-byte HeyStr) <span class="badge b-works">Works today</span></h2>
+<p>Most keys, tags, HTTP methods, and status codes in real programs are 12 bytes or shorter (<code>"GET"</code>, <code>"ok"</code>, <code>"user_id"</code>, <code>"station"</code>). Jayotee represents every <code>String</code> with one 16-byte value layout—the "German String" <code>HeyStr</code> from Technical University of Munich's Umbra<sup><a href="#n9">9</a></sup>, also used in DuckDB, Velox, and Apache Arrow<sup><a href="#n10">10</a></sup>—carried directly in two 64-bit CPU registers (<code>{ i64, i64 }</code>) across specialized workers<sup><a href="#n11">11</a></sup>, while leaving bits 63..56 of long-string pointers clear for 64-bit ARM Top Byte Ignore (TBI) and Memory Tagging Extension (MTE) hardware:</p>
+
+<figure>
+<div class="dual-svg">
+<svg viewBox="0 0 320 278" role="img" aria-labelledby="r4at r4ad">
+<title id="r4at">Short HeyStr (0 to 12 UTF-8 bytes): stored completely inline</title>
+<desc id="r4ad">Works today: bytes 0..3 hold uint32 length = 5; bytes 4..15 hold 'h','e','l','l','o' followed by seven zero bytes inside two 64-bit CPU registers. Zero heap bytes, zero pointer loads, zero atomic RC ops.</desc>
+<rect x="6" y="6" width="308" height="266" rx="10" class="f-good"/>
+<text x="18" y="28" font-size="14" font-weight="700">Short: 0–12 Bytes Inline</text>
+<text x="18" y="46" font-size="12" class="t-muted">works today · fits in two i64 CPU registers</text>
+<rect x="18" y="60" width="92" height="48" rx="6" class="f-acc"/>
+<text x="64" y="81" font-size="13" font-weight="700" text-anchor="middle" class="t-mono">len = 5</text>
+<text x="64" y="99" font-size="11.5" text-anchor="middle" class="t-muted">bytes 0..3</text>
+<rect x="114" y="60" width="188" height="48" rx="6" class="f-surface"/>
+<text x="208" y="81" font-size="13" font-weight="700" text-anchor="middle" class="t-mono">"hello\0\0\0\0\0\0\0"</text>
+<text x="208" y="99" font-size="11.5" text-anchor="middle" class="t-muted">bytes 4..15 (12B inline)</text>
+<text x="18" y="134" font-size="13">• <tspan font-weight="700">0 heap bytes</tspan> allocated</text>
+<text x="18" y="156" font-size="13">• <tspan font-weight="700">0 atomic RC</tspan> retains or drops</text>
+<text x="18" y="178" font-size="13">• Equality is two 64-bit register compares</text>
+<rect x="18" y="198" width="284" height="58" rx="8" class="f-surface"/>
+<text x="160" y="222" font-size="13" font-weight="700" text-anchor="middle">Record puts pass REP_STRING16</text>
+<text x="160" y="242" font-size="12" text-anchor="middle" class="t-muted">unboxed straight into @hey_llvm_json_put_*</text>
+</svg>
+<svg viewBox="0 0 320 278" role="img" aria-labelledby="r4bt r4bd">
+<title id="r4bt">Long HeyStr (13+ UTF-8 bytes): 4-byte prefix + tagged pointer</title>
+<desc id="r4bd">Works today: bytes 0..3 hold length = 40; bytes 4..7 cache first 4 bytes "stat"; bytes 8..15 hold a 64-bit word where bits 63..56 stay untouched for ARM/Android Top-Byte-Ignore memory tagging, bits 55..54 store the class (owned, static, borrowed), and bits 53..0 store the byte address.</desc>
+<rect x="6" y="6" width="308" height="266" rx="10" class="f-acc"/>
+<text x="18" y="28" font-size="14" font-weight="700">Long: 13+ Bytes + Prefix</text>
+<text x="18" y="46" font-size="12" class="t-muted">works today · 4B prefix rejects mismatches fast</text>
+<rect x="18" y="60" width="84" height="46" rx="6" class="f-acc"/>
+<text x="60" y="80" font-size="13" font-weight="700" text-anchor="middle" class="t-mono">len=40</text>
+<text x="60" y="97" font-size="11.5" text-anchor="middle" class="t-muted">0..3</text>
+<rect x="106" y="60" width="88" height="46" rx="6" class="f-good"/>
+<text x="150" y="80" font-size="13" font-weight="700" text-anchor="middle" class="t-mono">"stat"</text>
+<text x="150" y="97" font-size="11.5" text-anchor="middle" class="t-muted">4..7 pfx</text>
+<rect x="198" y="60" width="104" height="46" rx="6" class="f-surface"/>
+<text x="250" y="80" font-size="13" font-weight="700" text-anchor="middle" class="t-mono">word 8..15</text>
+<text x="250" y="97" font-size="11.5" text-anchor="middle" class="t-muted">class+addr</text>
+<text x="18" y="128" font-size="12" font-weight="700">Inside 64-bit word (bytes 8..15):</text>
+<rect x="18" y="138" width="66" height="40" rx="5" class="f-surface"/>
+<text x="51" y="156" font-size="12" text-anchor="middle" class="t-mono">63..56</text>
+<text x="51" y="171" font-size="11" text-anchor="middle" class="t-muted">TBI tag</text>
+<rect x="88" y="138" width="58" height="40" rx="5" class="f-violet"/>
+<text x="117" y="156" font-size="12" font-weight="700" text-anchor="middle" class="t-mono">55..54</text>
+<text x="117" y="171" font-size="11" text-anchor="middle">class</text>
+<rect x="150" y="138" width="152" height="40" rx="5" class="f-surface"/>
+<text x="226" y="156" font-size="12" font-weight="700" text-anchor="middle" class="t-mono">bits 53..0</text>
+<text x="226" y="171" font-size="11" text-anchor="middle" class="t-muted">byte address</text>
+<rect x="18" y="192" width="284" height="64" rx="8" class="f-surface"/>
+<text x="28" y="213" font-size="12.5"><tspan font-weight="700">owned</tspan> (RC SDS) · <tspan font-weight="700">static</tspan> (immortal)</text>
+<text x="28" y="232" font-size="12.5"><tspan font-weight="700">borrowed</tspan> (0-RC slice; promoted if stored)</text>
+<text x="28" y="249" font-size="11.5" class="t-muted">bits 63..56 kept clear for ARM MTE / Android</text>
+</svg>
+</div>
+<figcaption>Figure 4. Why the 2-bit storage class lives in bits 54–55 rather than bits 62–63 or 0–1: ARM Memory Tagging Extension (MTE) on Android owns the top byte (bits 56–63), and a borrowed slice can start at any unaligned interior byte (so bits 0–1 aren't zero).</figcaption>
+</figure>
+
+<div class="callout violet">
+<span class="ctag">There are no dumb questions</span>
+<p><strong>Why cache a 4-byte prefix inside a long String?</strong> Because comparing two long Strings starts by comparing the first 64-bit register (<code>length + prefix</code>) in a single CPU instruction! If their lengths differ or their first four bytes differ, Jayotee rejects equality without ever chasing the heap pointer into cold cache lines.</p>
+</div>
+
+<p>A C micro-benchmark over 1,000,000 items (instructions per operation) shows what the 16-byte value buys compared with out-of-line and inline SDS calls:</p>
+<div class="tablewrap"><table>
+<tr><th>Operation (1M items)</th><th class="num">16-byte <code>HeyStr</code></th><th class="num">SDS, runtime call</th><th class="num">SDS, inline</th><th>Where the win comes from</th></tr>
+<tr><td>Equality</td><td class="num">36.5</td><td class="num">83.6</td><td class="num">45.7</td><td>1-register length + 4-byte prefix reject</td></tr>
+<tr><td>Hash</td><td class="num">66.5</td><td class="num">169</td><td class="num">141</td><td><code>rapidhash</code> + inline short bytes</td></tr>
+<tr><td>Slice (a view)</td><td class="num">67.5</td><td class="num">510</td><td class="num">455</td><td><strong>7.5&times; fewer instructions</strong> (zero-RC borrowed view vs copy)</td></tr>
+<tr><td>Sort (per element)</td><td class="num">769</td><td class="num">1,163</td><td class="num">742</td><td>Two-thirds of test keys shared prefix <code>"stat"</code></td></tr>
+</table></div>
+<p>In that final Sort row, two-thirds of the test keys start with the same four letters (<code>"stat"</code>), so a 4-byte prefix can't shortcut comparison—and the table shows that honestly. Where <code>HeyStr</code> wins decisively is zero-heap short strings and 7.5&times; cheaper borrowed slices—governed statically by <code>HeyMirLiveness.jyt</code> and promoted via <code>hey_str_to_owned</code> whenever a view escapes into an array, map, record field, return value, or actor message<sup><a href="#n11">11</a>, <a href="#n12">12</a></sup>.</p>
+
+<h2 id="maps" data-doc-purpose="Understand unboxed i64 range propagation, flat map/array representations, and single-probe updates.">6. How do integers, maps, and arrays stay unboxed in hot loops?</h2>
+<h3>Unboxed 64-bit registers, immortal small ints &amp; 63-bit tagged small integers <span class="badge b-works">Works today</span></h3>
+<p>You don't write <code>int64</code> or <code>BigInt</code> in Jayotee, and integers never wrap silently on overflow. When range analysis proves a variable or homogeneous integer array stays within signed 64-bit bounds (including <code>x.to_i</code> and <code>Int(x)</code> casts), the compiler keeps it in raw 64-bit CPU registers. When static bounds can't be proved up front, Jayotee stores values up to &plusmn;4.61 &times; 10<sup>18</sup> directly in one register as a 63-bit tagged Small Immediate Integer (SMI) with hardware overflow checks, promoting cleanly to an exact <code>BigInt</code> (whose arithmetic helpers compile from pure Jayotee in <strong>0.99.617a</strong>) only past 63 bits. Whenever dynamic code needs a small integer constant, it points straight at immortal static storage with zero allocation or reference-count traffic:</p>
+
+<figure>
+  <div class="dual-svg">
+    <svg viewBox="0 0 320 264" role="img" aria-labelledby="r-iint-old-t r-iint-old-d">
+      <title id="r-iint-old-t">0.99.613a unboxed i64 and ARRAY_INT container interval propagation</title>
+      <desc id="r-iint-old-d">Works today: HeyIntRanges and HeyMirFacts propagate [lo..hi] intervals across scalars and ARRAY_INT elements so bounded loops and array indexing run in raw 64-bit i64 registers with zero HeyValue boxes.</desc>
+      <rect x="4" y="4" width="312" height="256" rx="10" class="f-good"/>
+      <text x="16" y="28" font-size="14" font-weight="700">Proven i64 + ARRAY_INT</text>
+      <text x="16" y="48" font-size="13" class="t-muted">works today · HeyIntRanges + Facts</text>
+      <rect x="16" y="64" width="288" height="112" rx="8" class="f-surface"/>
+      <text x="26" y="90" font-size="14" font-weight="700">Scalar &amp; Array [lo..hi] -&gt; i64</text>
+      <text x="26" y="114" font-size="14" class="t-mono">add / sub / mul / shl i64</text>
+      <text x="26" y="138" font-size="14" style="fill:var(--good)">Unboxed int64_t[] element loads</text>
+      <text x="26" y="160" font-size="13" class="t-muted">Unboxed worker i64/f64 returns</text>
+      <rect x="16" y="190" width="288" height="54" rx="8" class="f-good"/>
+      <text x="160" y="214" font-size="14" font-weight="700" text-anchor="middle">0 B Heap on Proven Scalar/Array</text>
+      <text x="160" y="234" font-size="13" text-anchor="middle">1-cycle register instructions</text>
+    </svg>
+    <svg viewBox="0 0 320 264" role="img" aria-labelledby="r-iint-new-t r-iint-new-d">
+      <title id="r-iint-new-t">63-bit Least Significant Bit (LSB) Small Immediate Integer (SMI) (works today)</title>
+      <desc id="r-iint-new-d">Works today for REP_MANAGED_INT (since 0.99.614a): bits 63..1 store a signed 63-bit integer in 1 CPU register, promoting to a heap BigInt only when @llvm.s*.with.overflow.i64 fires.</desc>
+      <rect x="4" y="4" width="312" height="256" rx="10" class="f-good"/>
+      <text x="16" y="28" font-size="14" font-weight="700">63-Bit LSB Tagged SMI</text>
+      <text x="16" y="48" font-size="13" class="t-muted">works today · REP_MANAGED_INT</text>
+      <rect x="16" y="64" width="228" height="44" rx="6" class="f-acc"/>
+      <text x="130" y="91" font-size="14" font-weight="700" text-anchor="middle" class="t-mono">bits 63..1: signed 63b</text>
+      <rect x="248" y="64" width="56" height="44" rx="6" class="f-surface"/>
+      <text x="276" y="91" font-size="14" font-weight="700" text-anchor="middle" class="t-mono">tag=1</text>
+      <text x="16" y="134" font-size="14">ALU intrinsic: <tspan class="t-mono">with.overflow.i64</tspan></text>
+      <text x="16" y="156" font-size="13" class="t-muted">Cold BigInt ptr only past &plusmn;4.61e18</text>
+      <rect x="16" y="190" width="288" height="54" rx="8" class="f-acc"/>
+      <text x="160" y="214" font-size="14" font-weight="700" text-anchor="middle">Unbounded Loops Off the Heap</text>
+      <text x="160" y="234" font-size="13" text-anchor="middle">Exact arbitrary precision kept</text>
+    </svg>
+  </div>
+  <figcaption>Figure 5. Proven intervals use raw 64-bit registers today, and 63-bit tagged SMI immediates (<span class="badge b-works">Works today</span>) keep unproven dynamic integers in registers too.</figcaption>
+</figure>
+
+<h3>Flat SwissTable maps, dense arrays, and hoisted loop checks <span class="badge b-works">Works today</span></h3>
+<ul>
+<li><strong>Fused single-probe map upserts, <code>Map.increment</code>, <code>Map.update</code>, and cached string hashes (<span class="badge b-works">Works today</span>):</strong> In <strong>0.99.617a</strong>, even ordinary <code>has?</code> + <code>m[k]</code> + <code>put</code> loops fuse automatically in MIR into single-probe map upserts—matching explicit <code>Map.increment</code> and <code>Map.update</code>! Keys read their cached 30-bit hash, probe once via 16-way SIMD SwissTable groups (ARM64 NEON / x86-64 SSE2), and update flat value slots in place when the map has one owner<sup><a href="#n3">3</a></sup>. Paired with zero-copy <code>Streams.fold_lines</code>, stack promotion, and direct small-alloc classes, that drops the 1M-row One Billion Row Challenge down to <strong>48.8 ms</strong> in <strong>7.7 MiB</strong> memory.</li>
+<li><strong>Dense typed arrays with hoisted uniqueness and bounds checks (<span class="badge b-works">Works today</span>):</strong> Homogeneous arrays pack 8-byte integers, 8-byte floats, dense unboxed booleans, or contiguous fixed-shape records without per-element boxes, while repeated record field reads hit inline shape caches. Inside hot loops, the compiler hoists array uniqueness and overflow-free bounds checks out into the loop preheader, turning inner reads and writes into direct indexed memory ops — dropping <code>W6 fannkuch</code> to 1.14&times; C and cutting <code>W12 nqueens</code> peak memory by 93% (<a href="jayotee-reference-performance-10.html#day1-idioms">Performance §7</a>; exact IR details in <a href="#n3">Note 3</a>).</li>
+</ul>
+
+<h2 id="regions" data-doc-purpose="Read the scope-arena, zero-RC bump arena, and stack-allocated record design.">7. How do scope arenas and stack-allocated records eliminate scratch heap traffic?</h2>
+<p>Reference counting is great for long-lived shared values, yet freeing a 10,000-node scratch tree one node at a time still pays 10,000 allocations and 10,000 individual frees. Regions (Tofte &amp; Talpin 1997; MLKit; Cyclone) don't free node by node—they carve temporary objects by bumping a single pointer and reclaim the whole batch when you leave the scope.</p>
+<p>Jayotee layers three automatic techniques together (<span class="badge b-works">Works today</span>) — lexical fallback scopes, <strong>region-polymorphic scope arenas</strong> over 2-instruction per-thread bump slabs (with zero reference counting across every exit and per-iteration loop resets), and <strong>stack-allocated small non-escaping records</strong> that LLVM promotes straight into CPU registers:</p>
+
+<figure>
+<div class="dual-svg">
+<svg viewBox="0 0 320 286" role="img" aria-labelledby="r5at r5ad">
+<title id="r5at">Lexical block_scopes regions (works today)</title>
+<desc id="r5ad">Works today: HeyMirFacts computes F1-F4 escape facts and HeyMirOwnership places hey_region_push and hey_region_pop on lexical block_scopes. Entry allocates a HeyRegion header (malloc + 3 atomics) and objects keep per-node reference counts so the region frees when scope ends AND live count is 0.</desc>
+<rect x="6" y="6" width="308" height="274" rx="10" class="f-good"/>
+<text x="18" y="28" font-size="14" font-weight="700">Lexical block_scopes Region</text>
+<text x="18" y="46" font-size="13" class="t-muted">works today · dynamic fallback scopes</text>
+<rect x="18" y="60" width="284" height="44" rx="6" class="f-surface"/>
+<text x="160" y="80" font-size="13" font-weight="700" text-anchor="middle" class="t-mono">hey_region_push() / pop()</text>
+<text x="160" y="97" font-size="12" text-anchor="middle" class="t-muted">1 HeyRegion malloc + 3 atomics on entry</text>
+<rect x="18" y="114" width="284" height="46" rx="6" class="f-surface"/>
+<text x="28" y="134" font-size="13" font-weight="700">Bump slab: [n1 | n2 | n3 | n4]</text>
+<text x="28" y="152" font-size="12" class="t-muted">Per-object RC kept as safety net</text>
+<text x="18" y="182" font-size="13">• Driven by <tspan font-weight="700">F1–F4</tspan> monotone SSA facts</text>
+<text x="18" y="202" font-size="13">• Verified LIFO by <tspan class="t-mono">HeyMirVerify.jyt</tspan></text>
+<rect x="18" y="218" width="284" height="48" rx="7" class="f-surface"/>
+<text x="160" y="240" font-size="13" font-weight="700" text-anchor="middle">Frees when scope ends &amp; live==0</text>
+<text x="160" y="257" font-size="12" text-anchor="middle" class="t-muted">Conservative fallback scope</text>
+</svg>
+<svg viewBox="0 0 320 286" role="img" aria-labelledby="r5bt r5bd">
+<title id="r5bt">Goose @region polymorphism (__reg clones) and Zero-RC TLS Bump Arena (works today)</title>
+<desc id="r5bd">Works today: pre-allocated per-thread TLS slab with region-polymorphic __reg clones, multi-exit Zero-RC elision, and loop-reset marks. Scope enter is 1 load (mark = tls_arena.cursor); scope exit is 1 store (tls_arena.cursor = mark) with 0 mallocs, 0 atomics, and 0 retain/release ops, driving macOS W11 bintrees faster than -O3 C and Rust.</desc>
+<rect x="6" y="6" width="308" height="274" rx="10" class="f-good"/>
+<text x="18" y="28" font-size="14" font-weight="700">Goose @region + __reg Clones</text>
+<text x="18" y="46" font-size="13" class="t-muted">works today · 2-op TLS + multi-exit 0-RC</text>
+<rect x="18" y="60" width="284" height="44" rx="6" class="f-surface"/>
+<text x="160" y="80" font-size="13" font-weight="700" text-anchor="middle" class="t-mono">mark = tls.cursor · tls.cursor = mark</text>
+<text x="160" y="97" font-size="12" text-anchor="middle" style="fill:var(--acc)">2 CPU instructions · 0 malloc · 0 atomics</text>
+<rect x="18" y="114" width="284" height="46" rx="6" class="f-surface"/>
+<text x="28" y="134" font-size="13" font-weight="700">__reg clones + multi-exit Zero-RC</text>
+<text x="28" y="152" font-size="12" class="t-muted">Loop-reset marks + OP_PROMOTE_HEAP</text>
+<text x="18" y="182" font-size="13">• <tspan font-weight="700">W11 bintrees: 0.79× C</tspan> (beats Rust!)</text>
+<text x="18" y="202" font-size="13">• Small non-escaping recs: <tspan class="t-mono">alloca</tspan>/SROA</text>
+<rect x="18" y="218" width="284" height="48" rx="7" class="f-surface"/>
+<text x="160" y="240" font-size="13" font-weight="700" text-anchor="middle">O(1) 1-store bulk reset per turn</text>
+<text x="160" y="257" font-size="12" text-anchor="middle" class="t-muted">Zero user lifetime annotations</text>
+</svg>
+</div>
+<figcaption>Figure 6. Dynamic lexical regions<sup><a href="#n6">6</a></sup> alongside region-polymorphic bump arenas (with bulk zero-RC release and loop-reset marks) driving macOS <code>W11 bintrees</code> to <strong>0.79&times; C</strong> (<span class="badge b-works">Works today</span>).</figcaption>
+</figure>
+
+<h3>How the four monotone facts work—with zero benchmark special cases</h3>
+<ol>
+<li><strong>Fresh result (F1):</strong> proves a function returns newly allocated storage rather than aliasing an input.</li>
+<li><strong>Escape summary (F2):</strong> bottom-up interprocedural analysis over call Strongly Connected Components (SCCs) proving whether a value escapes via <code>return</code>, outer mutation, closure capture, or actor <code>send</code>.</li>
+<li><strong>Innermost scope lifetime (F3):</strong> binds scratch values to a single statement, helper subtree, or loop iteration—never a whole loop—so loop memory stays O(1) in the L1 CPU data cache instead of piling up across iterations.</li>
+<li><strong>Unique and dead (F4):</strong> proves one owner, zero live borrows, and zero later reads for Perceus in-place reuse (including object spreads <code>{...rec, k: v}</code>).</li>
+</ol>
+<p>Alongside scope arenas and unboxed flat scalar record returns (up to 4 fields), small non-escaping records and <code>Result</code> values lower to stack slots that LLVM promotes straight into CPU registers — zero heap bytes allocated (<a href="jayotee-compiler-from-source-to-native-1.html#representations">Compiler 1 §6</a>).</p>
+
+<h2 id="allocator" data-doc-purpose="Understand the 27-class small-block allocator, 64 KB fiber stacks, inline mailboxes, and worker-park page release.">8. Where do small heap blocks go, and when do idle workers give RAM back? <span class="badge b-works">Works today</span></h2>
+<p>When a value outlives its scope—an actor state map, a 32-byte <code>HeyValue</code> box, or an owned long-String SDS buffer between 32 B and 1 KiB—calling OS <code>malloc</code> on every object would contend across threads. We don't pay that lock cost: Jayotee serves those sizes from <code>HeySmallHeap</code>, a 27-size-class thread-local page allocator inspired by <code>mimalloc</code> (Leijen, Zorn, and de Moura, 2019)<sup><a href="#n7">7</a></sup>. The actor runtime also keeps memory tight with inline small-message mailboxes (up to 16 bytes with zero heap boxes), 64 KB default fiber stacks, and lazy heap initialization across the modular 7-member <code>libhey_rt.a</code> runtime (shrinking static uninitialized data on <code>examples/hello.jyt --release</code> from 1.58 MB down to 912 bytes):</p>
+
+<figure>
+<svg viewBox="0 0 320 284" role="img" aria-labelledby="r6t r6d">
+<title id="r6t">27-class HeySmallHeap thread-local pages and worker-park release</title>
+<desc id="r6d">Works today: 27 size classes (32..256B in 16B steps; 320..1024B in 64B steps). Each OS worker thread owns 64 KiB pages with a local free list, bump tail, and atomic cross-thread free list. When a scheduler or Web.serve worker parks, hey_thread_idle_collect drains remote frees and returns empty 64 KiB slabs to the pool and OS.</desc>
+<rect x="6" y="6" width="308" height="272" rx="10" class="f-surface"/>
+<text x="18" y="28" font-size="14" font-weight="700">27-Class HeySmallHeap (works today)</text>
+<rect x="18" y="40" width="138" height="42" rx="6" class="f-acc"/>
+<text x="87" y="59" font-size="12.5" font-weight="700" text-anchor="middle" class="t-mono">32, 48 .. 256 B</text>
+<text x="87" y="75" font-size="11.5" text-anchor="middle" class="t-muted">16-byte steps</text>
+<rect x="164" y="40" width="138" height="42" rx="6" class="f-violet"/>
+<text x="233" y="59" font-size="12.5" font-weight="700" text-anchor="middle" class="t-mono">320, 384 .. 1024 B</text>
+<text x="233" y="75" font-size="11.5" text-anchor="middle" class="t-muted">64-byte steps</text>
+<rect x="18" y="92" width="284" height="74" rx="7" class="f-good"/>
+<text x="28" y="113" font-size="13" font-weight="700">Worker Thread's 64 KiB Page</text>
+<text x="28" y="133" font-size="12.5" class="t-mono">[used][free_list][used][bump tail -&gt;]</text>
+<text x="28" y="153" font-size="12" class="t-muted">Local alloc/free: 0 locks · cross-thread: 1 atomic push</text>
+<rect x="18" y="176" width="284" height="88" rx="7" class="f-acc"/>
+<text x="28" y="197" font-size="13" font-weight="700">Worker-Park Idle Page Release</text>
+<text x="28" y="217" font-size="12.5">Drains remote <tspan class="t-mono">thread_free</tspan> on park,</text>
+<text x="28" y="235" font-size="12.5">trims <tspan class="t-mono">HeyBoxPool &gt; 64</tspan>, unmaps empty slabs</text>
+<text x="28" y="253" font-size="11.5" class="t-muted">Direct compile-time size-class calls: works today</text>
+</svg>
+<figcaption>Figure 7. Fast thread-local allocation during bursts, paired with automatic <code>hey_thread_idle_collect</code> page reclamation when scheduler or <code>Web.serve</code> workers go idle<sup><a href="#n8">8</a></sup>.</figcaption>
+</figure>
+
+<p>Under AddressSanitizer (ASan), every freed slot in <code>HeySmallHeap</code> is poisoned so memory-safety gates test the exact allocator that ships in release binaries—it isn't bypassed under sanitizers. In <strong>0.99.617a</strong>, when <code>HeyMirLlvm</code> knows an object's exact byte size at compile time, it calls the matching small-block size class directly (<span class="badge b-works">Works today</span>; <a href="#n3">Note 3</a>).</p>
+
+<h2 id="watch" data-doc-purpose="Inspect memory and allocation behavior yourself.">9. How do you watch in-place writes vs copies in your own code? <span class="badge b-works">Works today</span></h2>
+<p>Don't take a diagram's word for whether your hot loop mutated in place. Three built-in functions let your own program assert it directly: <code>reset_allocations()</code> zeroes the thread/process counters, <code>allocations()</code> returns a 54-key counter map, and <code>memory_rss_bytes()</code> reports resident memory.</p>
+
+<p class="cmd-label">watch.jyt: count alone (in place) vs count while keeping the old map (copied)</p>
+<pre data-example="runnable" data-file="watch.jyt"><code>fn count_alone(n)
+  let counts = {}
+  let i = 0
+  while i &lt; n
+    let word = &#39;w&#39; + (i % 100)
+    if counts.has?(word)
+      set counts = counts.put(word, counts[word] + 1)
+    else
+      set counts = counts.put(word, 1)
+    end
+    set i = i + 1
+  end
+  return counts
+end
+
+fn count_keeping_old(n)
+  let counts = {}
+  let sizes = 0
+  let i = 0
+  while i &lt; n
+    let word = &#39;w&#39; + (i % 100)
+    let before = counts
+    if counts.has?(word)
+      set counts = counts.put(word, counts[word] + 1)
+    else
+      set counts = counts.put(word, 1)
+    end
+    set sizes = sizes + len(before)
+    set i = i + 1
+  end
+  return counts
+end
+
+fn report(label)
+  let stats = allocations()
+  says label + &#39;: in place &#39; + stats.json_write_inplace + &#39;, copied &#39; + stats.json_write_cow_copy
+end
+
+program
+  let ignored = reset_allocations()
+  let a = count_alone(1000)
+  let first = report(&#39;alone&#39;)
+  let reset = reset_allocations()
+  let b = count_keeping_old(1000)
+  let second = report(&#39;keeping the old map&#39;)
+  says memory_rss_bytes() &gt; 0
+end</code></pre>
+<p class="cmd-label">What you'll see</p>
+<pre data-example="runnable" class="out"><code>$ jayotee watch.jyt
+alone: in place 1000, copied 0
+keeping the old map: in place 0, copied 1000
+true</code></pre>
+
+<p>Those two counters tell the whole story: <code>in place 1000, copied 0</code> when <code>counts</code> has one owner, versus <code>in place 0, copied 1000</code> when <code>before</code> stays live across <code>put</code>. You can inspect all 54 counter names anytime:</p>
+<p class="cmd-label">stats.jyt</p>
+<pre data-example="runnable" data-file="stats.jyt"><code>program
+  let ignored = reset_allocations()
+  let doc = {name: &#39;Ada&#39;}
+  let next = {...doc, visits: 1}
+  let stats = allocations()
+  says stats.type
+  says stats.keys
+  says memory_rss_bytes() &gt; 0
+end</code></pre>
+<p class="cmd-label">Run it</p>
+<pre data-example="runnable" class="out"><code>$ jayotee stats.jyt
+object
+[&quot;xmalloc_calls&quot;,&quot;xmalloc_bytes&quot;,&quot;strdup_calls&quot;,&quot;strdup_bytes&quot;,&quot;string_values&quot;,&quot;bytes_values&quot;,&quot;json_objects&quot;,&quot;json_pairs&quot;,&quot;json_arrays&quot;,&quot;array_appends&quot;,&quot;clones&quot;,&quot;json_index_builds&quot;,&quot;json_index_copies&quot;,&quot;releases&quot;,&quot;string_grows&quot;,&quot;json_gets&quot;,&quot;json_puts&quot;,&quot;json_get_key_fast&quot;,&quot;json_put_key_fast&quot;,&quot;json_has_key_fast&quot;,&quot;json_delete_key_fast&quot;,&quot;json_write_inplace&quot;,&quot;json_write_cow_copy&quot;,&quot;scalar_copies&quot;,&quot;retains&quot;,&quot;deep_copies&quot;,&quot;deep_copy_bytes&quot;,&quot;peak_rss_bytes&quot;,&quot;message_allocs&quot;,&quot;message_reuses&quot;,&quot;message_returns&quot;,&quot;message_outstanding&quot;,&quot;message_peak_outstanding&quot;,&quot;send_clones&quot;,&quot;send_moves&quot;,&quot;boxes_made&quot;,&quot;boxes_retired&quot;,&quot;boxes_live&quot;,&quot;string_backings_made&quot;,&quot;string_backings_retired&quot;,&quot;string_backings_live&quot;,&quot;string_releases_owned&quot;,&quot;string_releases_unowned&quot;,&quot;io_transfer_arms&quot;,&quot;io_transfer_takes&quot;,&quot;io_transfer_poisons&quot;,&quot;io_handle_closes&quot;,&quot;io_governed_clones&quot;,&quot;shape_interns&quot;,&quot;shape_reuses&quot;,&quot;node_borrow_begins&quot;,&quot;node_borrow_ends&quot;,&quot;node_borrow_promotions&quot;,&quot;shape_queries&quot;]
+true</code></pre>
+
+<div class="callout">
+<span class="ctag">Do this: check from the shell without editing your file</span>
+<p>Prefix any run with <code>JAYOTEE_ALLOC_STATS=1</code> (for example, <code>JAYOTEE_ALLOC_STATS=1 jayotee watch.jyt</code>) and the runtime prints one JavaScript Object Notation (JSON) summary line on exit—also enabling raw <code>xmalloc_calls</code> and <code>xmalloc_bytes</code> counters that stay zeroed during normal execution. Pair it with <code>/usr/bin/time -l</code> on macOS or <code>/usr/bin/time -v</code> on Linux to read hardware instructions retired and peak Resident Set Size (RSS) physical memory.</p>
+</div>
+
+<h2 id="sources" data-doc-purpose="Inspect the source references and background reading for this page.">Sources</h2>
+<ul>
+<li>Every runnable sample on this page is verified against 0.99.617a; timing tables record the Apple M3 Pro baseline identified in <a href="#n1">Note 1</a>.</li>
+<li>Reinking, Xie, de Moura, Leijen, <em>Perceus: Garbage Free Reference Counting with Reuse</em>, PLDI 2021. Tofte and Talpin, <em>Region-Based Memory Management</em>, 1997. Leijen, Zorn, de Moura, <em>Mimalloc: Free List Sharding in Action</em>, MSR-TR-2019-18. Neumann and Freitag, <em>Umbra: A Disk-Based System with In-Memory Performance</em>, CIDR 2020.</li>
+<li>Full architecture rulings: <a href="jayotee-decisions.html">Every Jayotee decision</a>.</li>
+</ul>
+
+<h2 id="read-next" data-doc-purpose="Choose a related guide or reference to read next.">Where to go next</h2>
+<ul>
+<li><a href="jayotee-reference-performance-10.html">Reference 10: Performance: Rust speeds, honestly</a> — the macOS &amp; Linux scorecards (<a href="../jayotee-bench-scorecard.html">interactive view</a>) and <code>--warn-boxed</code> / <code>jayotee explain</code> auditing.</li>
+<li><a href="jayotee-compiler-from-source-to-native-1.html">Compiler 1: How the Jayotee compiler turns source into native code</a> — where SSA-MIR computes intervals, Perceus moves, and arenas.</li>
+<li><a href="jayotee-decisions.html">Every Jayotee decision</a>.</li>
+</ul>
+
+<section class="notes" id="notes" aria-labelledby="notes-h">
+<h2 id="notes-h" data-doc-purpose="Follow the evidence notes and qualifications attached to this page.">Notes</h2>
+<ol>
+<li id="n1">Loop timing tables in sections 1, 4, and 5 measured on an Apple M3 Pro baseline build from commit <code>cb817d</code>.</li>
+<li id="n2">Copy-on-write enabled by default, with in-place mutation for sole-owned values: commit <code>d443da</code>.</li>
+<li id="n3">Explicit ownership statements and consume-exactly-once verifier: <code>03e9ee</code>; unified <code>SSA-MIR</code> ownership, transitive owner-scoped borrows, Perceus reuse, dynamic <code>_take_receiver</code> COW fusion, <code>block_scopes</code> arenas, and 8-invariant <code>HeyMirVerify.jyt</code> in release 607a: <code>835943</code>; Perceus <code>O(1)</code> <code>@hey_llvm_box_retain</code> zero-clone call boundaries in <code>0.99.613a</code>: <code>f92d7cc59</code>; Goose 2-op zero-RC TLS bump arenas and 63-bit <code>SMI</code> in <code>0.99.614a</code>: <code>a492d0d1b</code>; immortal small ints, <code>wyhash</code> maps, zero-box string ops, dense bool arrays, record <code>shape_ic</code>, native ASCII <code>Text.lower</code>/<code>upper</code>, and <code>hey_rc_count_is_unique</code> COW barrier in <code>0.99.615a</code>: <code>14bef6ef1</code>; Goose <code>@region</code> polymorphism (<code>__reg</code> clones, <code>W11 bintrees</code> <code>0.79&times; C</code>), multi-exit Zero-RC, loop-reset marks, escape-proven entry-block <code>alloca</code> + LLVM <code>SROA</code>, loop-invariant COW uniqueness hoisting + direct <code>i64[]</code> <code>GEP</code> + <code>llvm.assume</code> <code>BCE</code> (<code>W6 fannkuch</code> <code>1.66&times; &rarr; 1.14&times; C</code>, <code>W12 nqueens</code> <code>-93%</code> peak RSS), cached 30-bit <code>wyhash</code> strings, devirtualized single-probe <code>Map.update</code>, zero-copy <code>Streams.fold_lines</code>, Perceus object-spread reuse (<code>1brc-single-1m</code> <code>7.23&times; &rarr; 3.57&times; C</code>, <code>1brc-dict-k2000</code> <code>1.00&times; C</code>), inline <code>&lt;= 16 B</code> actor <code>HeyMsgBatch</code> mailboxes, and <code>64 KB</code> default fiber stacks in <code>0.99.616a</code>: <code>fe191d7d4</code>; zero-copy atomic-RC freeze-on-share and unique-owner moves on actor <code>send</code> (<code>L-ACT-36</code>), fused single-probe map upserts, scalar/tuple stack promotion (SROA), direct small-alloc classes, pure-Jayotee <code>BigInt</code>, out-of-bounds fail-fast (<code>L-LAN-43</code>), finite floats (<code>L-LAN-18</code>), strict <code>Int</code>/<code>Float</code> + Ruby <code>.0</code> float formatting (<code>L-LAN-19</code>, <code>L-LAN-21</code>), and adjacent string literals (<code>L-STR-04</code>) in <code>0.99.617a</code>: <code>712bf6b4d</code>.</li>
+<li id="n4">A boxed String self-append reuses its accumulator: commit <code>c800ef</code>.</li>
+<li id="n5">MIR owns a map updated by a call that also reads one of its elements: commit <code>675cdd</code>.</li>
+<li id="n6">Temporary record graphs lent to a reader built in a region and freed at scope exit: commit <code>65770f</code>.</li>
+<li id="n7">Small header blocks served from per-thread size-class pages: commit <code>840d54</code>.</li>
+<li id="n8">Medium blocks to 1 KiB, inlined String lifecycle, remote frees settled before page retirement, and <code>0.99.613a</code> worker-park idle slab release: commits <code>600e19</code>, <code>b526c0</code>, <code>80e0db</code>, <code>f92d7cc59</code>.</li>
+<li id="n9">Thomas Neumann and Michael Freitag, <em>Umbra: A Disk-Based System with In-Memory Performance</em>, CIDR 2020; Lukas Vogel, "Why German Strings are Everywhere", CedarDB blog, 2024.</li>
+<li id="n10">DuckDB <code>string_t</code>, Meta Velox <code>StringView</code>, and Apache Arrow Columnar Format "Variable-size Binary View Layout".</li>
+<li id="n11">16-byte <code>HeyStr</code> runtime representation (<code>runtime/hey_str.h</code>) and storage-promotion checks (<code>test/gate_phase_s_storage_promotions.rb</code>): commit <code>37116b</code>.</li>
+<li id="n12">Counted NUL-safe String literals (<code>test/gate_structured_string_literals.rb</code>) and structured <code>says</code> ownership unwind checks (<code>test/gate_structured_says_ownership.rb</code>): commit <code>3db71e</code>.</li>
+</ol>
+</section>
+<p class="site-copyright" role="contentinfo" style="margin:2.5rem 0 0;padding-top:0.85rem;border-top:1px solid rgba(128,128,128,0.28);font-size:0.85rem;opacity:0.78">© 2014–2027 JayTeeSF. All rights reserved.</p>
+</div>
+</body>
+</html>
