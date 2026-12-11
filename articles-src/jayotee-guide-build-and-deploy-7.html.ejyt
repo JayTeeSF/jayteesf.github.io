@@ -1,0 +1,450 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="article-date" content="2026-12">
+<meta name="jayotee-docs-group" content="build">
+<meta name="jayotee-docs-title" content="Build and deploy">
+<meta name="jayotee-docs-purpose" content="Find build outputs, caches, targets, containers and installation dependencies.">
+<meta name="jayotee-docs-rank" content="16">
+<meta name="article-bucket" content="guides">
+<meta name="article-index-rank" content="07">
+<meta name="article-index-desc" content="What <%= lang_cli %> build produces, what it links, how fast it starts, the run cache, Pure-C11 bootstrap.c, platform targets, ghcr.io Alpine container images, and a Kamal deploy recipe.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="../assets/jayotee/favicon.ico">
+<link rel="apple-touch-icon" href="../assets/jayotee/apple-touch-icon.png">
+<meta property="og:image" content="https://www.jayteesf.com/assets/jayotee/jayotee-og-1200x630.png">
+<meta name="description" content="What <%= lang_cli %> build produces, measured: binary size, static vs dynamic linkage, startup time, the content-addressed run cache, Pure-C11 bootstrap.c cold builds, platform targets, ghcr.io Alpine Linux containers, and digest-verified Kamal deploys.">
+<meta name="article-index-title" content="Guide 7: Build and deploy">
+<title>Build and deploy <%= lang_name %> programs</title>
+<style>
+:root{--bg:#f7f6f2;--ink:#17181c;--mid:#3a3d46;--muted:#5b5f6a;--line:#d3d0c8;--surface:#ffffff;--surface2:#efede7;
+--link:#1d4fb8;--acc:#1d4fb8;--acc-bg:#e7eefc;--good:#17703a;--good-bg:#e3f3e8;--warn:#875700;--warn-bg:#fcf1d6;--bad:#a8261d;--bad-bg:#fbe7e4;--violet:#5a3a9c;--violet-bg:#efe9fb;
+--code-bg:#f0eee8;--code-fg:#17181c}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#121317;--ink:#ececf0;--mid:#cfd1d8;--muted:#a6a9b3;--line:#3b3d45;--surface:#1b1c21;--surface2:#24262c;
+--link:#93b4ff;--acc:#93b4ff;--acc-bg:#1d2843;--good:#82d69c;--good-bg:#183024;--warn:#efc56a;--warn-bg:#382d17;--bad:#ff958a;--bad-bg:#3a1e1b;--violet:#c9b3ff;--violet-bg:#2a2140;
+--code-bg:#1e1f25;--code-fg:#ececf0}}
+:root[data-theme="dark"]{--bg:#121317;--ink:#ececf0;--mid:#cfd1d8;--muted:#a6a9b3;--line:#3b3d45;--surface:#1b1c21;--surface2:#24262c;
+--link:#93b4ff;--acc:#93b4ff;--acc-bg:#1d2843;--good:#82d69c;--good-bg:#183024;--warn:#efc56a;--warn-bg:#382d17;--bad:#ff958a;--bad-bg:#3a1e1b;--violet:#c9b3ff;--violet-bg:#2a2140;
+--code-bg:#1e1f25;--code-fg:#ececf0}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.62 system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:hidden}
+.wrap{max-width:960px;margin:0 auto;padding:1.4rem 16px 4rem}
+a{color:var(--link);text-underline-offset:.16em}
+h1{font-size:clamp(1.9rem,5vw,2.75rem);line-height:1.12;margin:.3rem 0 .8rem}
+h2{font-size:1.5rem;line-height:1.24;margin:2.8rem 0 .55rem;padding-top:.6rem;border-top:1px solid var(--line)}
+h3{font-size:1.14rem;margin:1.6rem 0 .4rem}
+p,li{max-width:74ch}
+.eyebrow{color:var(--muted);font-size:.88rem;margin:0}
+.lede{font-size:1.15rem;max-width:68ch}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.88em;overflow-wrap:anywhere}
+pre{background:var(--code-bg);color:var(--code-fg);border:1px solid var(--line);border-radius:8px;padding:.8rem 1rem;overflow-x:auto;line-height:1.45;font-size:.92rem}
+pre code{overflow-wrap:normal}
+pre .cmd{color:var(--acc);font-weight:600}
+pre .out{color:var(--mid)}
+.cap{font-size:.8rem;color:var(--muted);margin:.8rem 0 -.4rem;font-weight:600;letter-spacing:.03em;text-transform:uppercase}
+.note{background:var(--surface);border:1px solid var(--line);border-left:5px solid var(--acc);border-radius:8px;padding:.75rem 1.05rem;margin:1.1rem 0}
+.note.warn{border-left-color:var(--warn)}.note.good{border-left-color:var(--good)}.note.bad{border-left-color:var(--bad)}.note.vio{border-left-color:var(--violet)}
+.note p{margin:.35rem 0}
+.note h3{margin:.2rem 0 .4rem}
+details{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:.6rem 1rem;margin:1rem 0}
+summary{font-weight:700;cursor:pointer}
+details[open]>summary{margin-bottom:.6rem}
+.fig{margin:1.2rem 0 1.4rem;padding:.85rem;background:var(--surface);border:1px solid var(--line);border-radius:10px}
+.fig svg{display:block;width:100%;height:auto;max-width:430px;margin:0 auto}
+.dual-svg{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:.85rem}
+.dual-svg svg{max-width:none;margin:0}
+.fig figcaption{color:var(--muted);font-size:.86rem;margin-top:.55rem;max-width:none}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:.92rem;margin:.6rem 0}
+th,td{border:1px solid var(--line);padding:.45rem .6rem;text-align:left;vertical-align:top}
+th{background:var(--surface2)}
+td.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.badge{display:inline-block;padding:.05rem .5rem;border-radius:999px;font-size:.76rem;font-weight:700;border:1px solid currentColor;white-space:nowrap;vertical-align:.08em}
+.b-works{background:var(--good-bg);color:var(--good)}
+.b-partly{background:var(--warn-bg);color:var(--warn)}
+.b-decided{background:var(--acc-bg);color:var(--acc)}
+.b-proposed{background:var(--violet-bg);color:var(--violet)}
+.b-removing{background:var(--bad-bg);color:var(--bad)}
+.puzzle{background:var(--violet-bg);border:1px solid var(--violet);border-radius:10px;padding:.75rem 1.05rem;margin:1.2rem 0}
+nav.toc ol{columns:2;column-gap:2rem;padding-left:1.2rem;margin:.4rem 0}
+nav.toc li{break-inside:avoid;margin:.18rem 0}
+a:focus-visible,summary:focus-visible{outline:3px solid var(--link);outline-offset:3px}
+footer{margin-top:3rem;border-top:1px solid var(--line);padding-top:1rem;font-size:.9rem;color:var(--mid)}
+footer li{margin:.3rem 0;max-width:none}
+svg text{fill:var(--ink);font-family:system-ui,-apple-system,"Segoe UI",sans-serif;font-size:14px}
+svg .sm{font-size:13px;fill:var(--mid)}
+svg .xs{font-size:12px;fill:var(--muted)}
+svg .b{font-weight:700}
+svg .mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px}
+svg .box{fill:var(--surface2);stroke:var(--line);stroke-width:1.5}
+svg .acc{fill:var(--acc-bg);stroke:var(--acc);stroke-width:1.8}
+svg .good{fill:var(--good-bg);stroke:var(--good);stroke-width:1.8}
+svg .warnb{fill:var(--warn-bg);stroke:var(--warn);stroke-width:1.8}
+svg .bad{fill:var(--bad-bg);stroke:var(--bad);stroke-width:1.8}
+svg .vio{fill:var(--violet-bg);stroke:var(--violet);stroke-width:1.8}
+svg .ln{stroke:var(--mid);stroke-width:1.8;fill:none}
+svg .ln-dash{stroke:var(--mid);stroke-width:1.6;fill:none;stroke-dasharray:6 4}
+svg .ln-good{stroke:var(--good);stroke-width:2.2;fill:none}
+svg .ln-acc{stroke:var(--acc);stroke-width:2.2;fill:none}
+svg .grid{stroke:var(--line);stroke-width:1}
+svg .f-good{fill:var(--good)}svg .f-bad{fill:var(--bad)}svg .f-warn{fill:var(--warn)}svg .f-acc{fill:var(--acc)}svg .f-mid{fill:var(--muted)}svg .f-vio{fill:var(--violet)}
+@media (max-width:640px){nav.toc ol{columns:1}.fig{padding:.6rem}th,td{padding:.4rem}}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+.notes{margin-top:2.5rem;border-top:1px solid var(--line,#ddd);padding-top:.6rem;font-size:.88rem;color:var(--muted,#666)}
+.notes ol{padding-left:1.4rem}
+sup>a[href^="#n"]{text-decoration:none;font-size:.75em;padding:0 .1em}
+</style>
+<link rel="stylesheet" href="jayotee-docs-navigation.css">
+</head>
+<body>
+<nav class="jayotee-docs-nav" aria-label="<%= lang_name %> documentation"><a class="jayotee-nav-brand" href="jayotee-docs-index.html" aria-label="<%= lang_name %> home"><picture><source srcset="../assets/jayotee/jayotee-wordmark-dark-1200.png" media="(prefers-color-scheme: dark)"><img src="../assets/jayotee/jayotee-wordmark-300.png" alt="<%= lang_name %>" height="28"></picture></a><a href="jayotee-docs-index.html">← <%= lang_name %> docs index</a><span aria-hidden="true">·</span><a href="jayotee-guide-start-here-first-steps-1.html">Start here: First steps (Guide 1)</a></nav>
+<div class="wrap">
+<p class="eyebrow"><a href="jayotee-docs-index.html"><%= lang_name %> documentation</a> › Guide 7 of 8</p>
+<h1>Build and deploy <%= lang_name %> programs</h1>
+<p class="lede">You ran <code>jayotee build --release hello.jyt -o build/hello</code> and got back a single <strong>~72 KB</strong> native file (~62 KB on Linux). Now you're wondering: <em>Can I really copy just that one file onto a bare server or into an 8 MB Alpine Linux container — with no runtime folder, no language virtual machine, and no source tree?</em> Yes. By the end of this guide, you'll inspect every library your binary links, prove an HTTP server boots inside an empty <code>env -i</code> shell, see how <code>bootstrap.c</code> cold-builds <%= lang_name %> on fresh Linux boxes, push a minimal container to GitHub Container Registry (<code>ghcr.io</code>), and cut traffic over cleanly with <code>jayotee-kamal</code>.</p>
+
+<figure class="fig" aria-label="You are here: guide 7 of 8">
+<svg role="img" viewBox="0 0 320 226" aria-labelledby="yah7-t yah7-d">
+<title id="yah7-t">You are here: Guide 7 of 8 (Build and deploy)</title>
+<desc id="yah7-d">Eight-part guide map arranged in two columns. Guides 1 to 6 cover First steps, Functions, Packages, CLI tool, Web server, and Apps. Guide 7 (highlighted, works today) covers Build and deploy. Guide 8 covers <%= lang_slug %>-coach.</desc>
+<text x="8" y="18" class="sm b">You are here · Guide 7 of 8</text>
+<a href="jayotee-guide-start-here-first-steps-1.html"><rect x="6" y="28" width="148" height="42" rx="8" class="box"/><text x="80" y="46" text-anchor="middle" class="b">1 · First steps</text><text x="80" y="62" text-anchor="middle" class="xs">run &amp; test</text></a>
+<a href="jayotee-guide-functions-2.html"><rect x="166" y="28" width="148" height="42" rx="8" class="box"/><text x="240" y="46" text-anchor="middle" class="b">2 · Functions</text><text x="240" y="62" text-anchor="middle" class="xs">params &amp; closures</text></a>
+<a href="jayotee-guide-packages-3.html"><rect x="6" y="78" width="148" height="42" rx="8" class="box"/><text x="80" y="96" text-anchor="middle" class="b">3 · Packages</text><text x="80" y="112" text-anchor="middle" class="xs">lock &amp; import</text></a>
+<a href="jayotee-guide-cli-tool-4.html"><rect x="166" y="78" width="148" height="42" rx="8" class="box"/><text x="240" y="96" text-anchor="middle" class="b">4 · CLI tool</text><text x="240" y="112" text-anchor="middle" class="xs">flags &amp; files</text></a>
+<a href="jayotee-guide-web-server-5.html"><rect x="6" y="128" width="148" height="44" rx="8" class="box"/><text x="80" y="146" text-anchor="middle" class="b">5 · Web server</text><text x="80" y="164" text-anchor="middle" class="xs">routes &amp; jyt_web</text></a>
+<a href="jayotee-guide-apps-6.html"><rect x="166" y="128" width="148" height="44" rx="8" class="box"/><text x="240" y="146" text-anchor="middle" class="b">6 · Apps</text><text x="240" y="164" text-anchor="middle" class="xs">jyt_native · .jytx</text></a>
+<a href="jayotee-guide-build-and-deploy-7.html"><rect x="6" y="180" width="148" height="40" rx="8" class="good"/><text x="80" y="198" text-anchor="middle" class="b">7 · Build (here)</text><text x="80" y="213" text-anchor="middle" class="xs f-good b">works today</text></a>
+<a href="jayotee-guide-lcode-coach-8.html"><rect x="166" y="180" width="148" height="40" rx="8" class="box"/><text x="240" y="198" text-anchor="middle" class="b">8 · <%= lang_slug %>-coach</text><text x="240" y="213" text-anchor="middle" class="xs">idioms &amp; repair</text></a>
+</svg>
+</figure>
+
+<div class="note">
+<p><strong>Badges:</strong> <span class="badge b-works">Works today</span> <span class="badge b-partly">Partly works</span> <span class="badge b-decided">Decided, coming</span> <span class="badge b-proposed">Proposed</span> (definitions in <a href="jayotee-docs-index.html#legend">the docs index</a>).</p>
+<p><strong>Every runnable command here is checked automatically</strong> on a Mac against v0.99.617a; <code>...</code> stands for machine-specific sizes or paths. Container and remote-SSH (Secure Shell) snippets are marked as fragments with their exact prerequisites.</p>
+</div>
+
+<nav class="toc" aria-label="Contents"><strong>Contents</strong>
+<ol>
+<li><a href="#what">What's inside a <code>jayotee build</code> binary?</a></li>
+<li><a href="#measured">Prove one binary runs with zero <%= lang_name %> install</a></li>
+<li><a href="#cache">How does <code>jayotee app.jyt</code> stay fast on repeat runs?</a></li>
+<li><a href="#targets">Which OS targets work today — and how does <code>bootstrap.c</code> cold-build <%= lang_name %>?</a></li>
+<li><a href="#containers">Build an 8 MB Alpine image and push to <code>ghcr.io</code></a></li>
+<li><a href="#kamal">Cut traffic over with zero downtime via <code>jayotee-kamal</code></a></li>
+<li><a href="#deps">Where are toolchains installed — and what host libraries remain?</a></li>
+</ol></nav>
+
+<h2 id="what" data-doc-purpose="Understand the executable and files a build produces.">1. What's inside a <code>jayotee build</code> binary? <span class="badge b-works">Works today</span></h2>
+<p><strong>Do this:</strong> Build a three-line program and ask macOS's Mach-O inspector (<code>otool -L</code>, or <code>ldd</code> on Linux) what dynamic libraries it's asking the OS to load:</p>
+<pre data-example="runnable" data-file="hello.jyt"><code>program
+  says 'Hello, world'
+end</code></pre>
+<pre data-example="runnable"><code><span class="cmd">$ jayotee build hello.jyt -o build/hello</span>
+<span class="cmd">$ ./build/hello</span>
+<span class="out">Hello, world</span>
+<span class="cmd">$ otool -L build/hello</span>
+<span class="out">build/hello:
+	/usr/lib/libSystem.B.dylib (...)</span></code></pre>
+<p><strong>What you'll see:</strong> Just one shared library — the operating system's C library (<code>libSystem.B.dylib</code> on macOS, <code>musl</code> on Alpine Linux, or <code>glibc</code> on Ubuntu), with <strong>zero OpenSSL</strong>. <%= lang_name %> splits its runtime into modular pieces and strips out anything your program doesn't call, so a small command-line tool never drags in networking, actors, or TLS.</p>
+<p>Choose the build profile that fits what you're doing: pass <code>--dev</code> for faster compile-and-link cycles while editing larger projects, or <code>--release</code> for full optimization and the smallest binary to ship (you can also pass <code>--emit-bc</code> if you want compact bitcode output for toolchain inspection).</p>
+<figure class="fig" aria-labelledby="dg6-1-cap">
+<svg role="img" viewBox="0 0 320 404" aria-labelledby="dg6-1-title dg6-1-desc">
+<title id="dg6-1-title">Figure 1: Anatomy of a standalone <%= lang_name %> executable</title>
+<desc id="dg6-1-desc">Top green box shows build/app (one native file, works today) containing three statically linked layers: 1. Your <%= lang_name %> code compiled to native machine code; 2. Only the standard library modules your program calls; 3. Only the runtime pieces your program actually reaches, with unused subsystems stripped out. Dashed arrows point down to OS libraries loaded dynamically: the system C library (always) and native platform TLS (Apple frameworks on Mac/iPhone/TV, native Windows TLS, and zero libssl-dev build dependency on Linux).</desc>
+<defs>
+<marker id="g6a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--mid)"/></marker>
+</defs>
+<rect x="10" y="10" width="300" height="236" rx="12" class="good"/>
+<text x="160" y="33" text-anchor="middle" class="b mono">build/app · ~72 KB Mac / ~62 KB Linux</text>
+
+<rect x="24" y="44" width="272" height="52" rx="8" class="acc"/>
+<text x="160" y="65" text-anchor="middle" class="b">1. Your <%= lang_name %> code</text>
+<text x="160" y="84" text-anchor="middle" class="xs">Compiled straight to machine code</text>
+
+<rect x="24" y="104" width="272" height="52" rx="8" class="acc"/>
+<text x="160" y="125" text-anchor="middle" class="b">2. Reachable stdlib/*.jyt</text>
+<text x="160" y="144" text-anchor="middle" class="xs">compiled from source · dead-stripped</text>
+
+<rect x="24" y="164" width="272" height="54" rx="8" class="acc"/>
+<text x="160" y="185" text-anchor="middle" class="b">3. Modular <%= lang_name %> runtime</text>
+<text x="160" y="204" text-anchor="middle" class="xs">only the subsystems your app uses</text>
+
+<text x="160" y="236" text-anchor="middle" class="xs b f-good">Unused subsystems stripped out cleanly</text>
+
+<line x1="95" y1="246" x2="95" y2="274" class="ln-dash" marker-end="url(#g6a)"/>
+<line x1="225" y1="246" x2="225" y2="274" class="ln-dash" marker-end="url(#g6a)"/>
+<text x="58" y="264" text-anchor="middle" class="xs">always</text>
+<text x="268" y="264" text-anchor="middle" class="xs">only if TLS/crypto</text>
+
+<rect x="10" y="276" width="142" height="114" rx="8" class="box"/>
+<text x="81" y="298" text-anchor="middle" class="b">OS C library</text>
+<text x="81" y="318" text-anchor="middle" class="mono xs">libSystem (macOS)</text>
+<text x="81" y="336" text-anchor="middle" class="mono xs">musl (Alpine)</text>
+<text x="81" y="354" text-anchor="middle" class="mono xs">glibc (Ubuntu)</text>
+<text x="81" y="376" text-anchor="middle" class="xs f-good b">works today</text>
+
+<rect x="168" y="276" width="142" height="114" rx="8" class="good"/>
+<text x="239" y="298" text-anchor="middle" class="b">Platform TLS</text>
+<text x="239" y="318" text-anchor="middle" class="xs">Mac/iOS: Apple TLS</text>
+<text x="239" y="336" text-anchor="middle" class="xs">Win: native TLS</text>
+<text x="239" y="354" text-anchor="middle" class="xs">Linux: 0 libssl-dev</text>
+<text x="239" y="376" text-anchor="middle" class="xs f-good b">works today</text>
+</svg>
+<figcaption id="dg6-1-cap">Figure 1. Plain CLI and HTTP binaries link only the OS C library. macOS/iOS/Apple TV use Apple's built-in frameworks, Windows uses native Windows TLS, and Linux builds need zero <code>libssl-dev</code> (<span class="badge b-works">Works today</span>).</figcaption>
+</figure>
+<div class="scroll"><table>
+<tr><th>Measured metric (<code>hello.jyt --release</code>)</th><th class="n">Result (v0.99.617a)</th><th>What it means for deploys</th></tr>
+<tr><td>macOS Apple Silicon binary size</td><td class="n"><strong>~72 KB</strong></td><td>Smaller than most PNG icons (down from 193.5 KB before modular linking)</td></tr>
+<tr><td>Linux x64 binary size</td><td class="n"><strong>~62 KB</strong></td><td>Drops cleanly into minimal Alpine containers</td></tr>
+<tr><td>macOS shared libraries (<code>otool -L</code>)</td><td class="n"><strong><code>libSystem.B.dylib</code> only</strong></td><td>Zero Homebrew OpenSSL or third-party runtime files to ship</td></tr>
+</table></div>
+<p>Dead-code elimination runs across all three static layers: <code>hello</code> pulls in only the tiny core runtime, while an HTTP server pulls in networking and actors — and neither one carries compiler parser tables, TLS, or standard library modules you didn't call.<sup><a href="#n1">1</a>, <a href="#n3">3</a></sup></p>
+
+<h2 id="measured" data-doc-purpose="Identify what travels with a shipped binary.">2. Prove one binary runs with zero <%= lang_name %> install <span class="badge b-works">Works today</span></h2>
+<p>Don't take a diagram's word for it — build a real HTTP server and boot it inside a wiped environment. Write <code>health.jyt</code>:</p>
+<pre data-example="runnable" data-file="health.jyt"><code>import 'stdlib:Web'
+
+fn health(request)
+  return Web.json({ok: true})
+end
+
+program
+  let routes = Web.routes([Web.get('/health', health)])
+  let served = Web.serve(routes, {host: '0.0.0.0', port: 8087})
+end</code></pre>
+<p>Compile it with <code>jayotee build</code> and check its size and dynamic imports:</p>
+<pre data-example="runnable"><code><span class="cmd">$ jayotee build health.jyt -o build/health</span>
+<span class="cmd">$ ls -lh build/health</span>
+<span class="out">-rwxr-xr-x  1 ... ...K ... build/health</span>
+<span class="cmd">$ otool -L build/health</span>
+<span class="out">build/health:
+	/usr/lib/libSystem.B.dylib (...)</span></code></pre>
+<p>That's a complete multi-worker HTTP/1.1 server in under 300 kilobytes, linking nothing beyond <code>libSystem</code>. Start <code>./build/health</code> and hit it with <code>curl</code>:</p>
+<pre data-example="runnable" data-background="./build/health" data-wait="curl -s -f localhost:8087/health"><code><span class="cmd">$ curl -si http://localhost:8087/health</span>
+<span class="out">HTTP/1.1 200 OK
+content-type: application/json
+content-length: 11
+connection: keep-alive
+
+{"ok":true}</span></code></pre>
+<p><strong>Do this to prove there's no hidden leash to your shell or source tree:</strong> Copy <code>build/health</code> into a brand-new folder and launch it with <code>env -i</code> (zero environment variables, zero <code>PATH</code>, zero <code>JAYOTEE_ROOT</code>):</p>
+<pre data-example="runnable" data-background="mkdir -p elsewhere &amp;&amp; cp build/health elsewhere/ &amp;&amp; cd elsewhere &amp;&amp; env -i ./health" data-wait="curl -s -f localhost:8087/health"><code><span class="cmd">$ curl -s http://localhost:8087/health</span>
+<span class="out">{"ok":true}</span></code></pre>
+<p>Copy that file with <code>scp build/health server:</code> onto another machine with the same OS and CPU (Central Processing Unit) architecture, run <code>./health</code>, and it starts in roughly one millisecond (<a href="jayotee-guide-cli-tool-4.html#ship">Guide 4: CLI tool</a>).</p>
+
+<h2 id="cache" data-doc-purpose="Understand native run-cache reuse and invalidation.">3. How does <code>jayotee app.jyt</code> stay fast on repeat runs? <span class="badge b-works">Works today</span></h2>
+<p>When you run <code>jayotee app.jyt</code> without <code>jayotee build</code>, <%= lang_name %> still compiles to native machine code — it just stores the compiled binary in your user run cache, keyed by the SHA-256 (Secure Hash Algorithm 256-bit) digest of your file, every transitive import, and the compiler itself:</p>
+
+<figure class="fig">
+<svg role="img" viewBox="0 0 320 242" aria-labelledby="c7t c7d">
+<title id="c7t">Figure 2: Content-addressed native run cache lookup and garbage collection</title>
+<desc id="c7d">Top box: <%= lang_cli %> app.jyt hashes source + imports + compiler digest (0.99.616a). Left green branch (cache hit): executes the immutable cached binary in milliseconds. Right blue branch (cache miss): reuses the .jytmod prelude cache (8-9 ms unit discovery), compiles through LLVM into a new digest folder without overwriting running binaries; <%= lang_cli %> cache gc --days 30 reaps stale folders.</desc>
+<defs>
+<marker id="g7c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--mid)"/></marker>
+</defs>
+<rect x="16" y="10" width="288" height="54" rx="8" class="box"/>
+<text x="160" y="31" text-anchor="middle" class="b mono"><%= lang_cli %> app.jyt · works today</text>
+<text x="160" y="49" text-anchor="middle" class="xs">SHA-256(app.jyt + imports + compiler)</text>
+<line x1="92" y1="64" x2="78" y2="96" class="ln" marker-end="url(#g7c)"/>
+<line x1="228" y1="64" x2="242" y2="96" class="ln" marker-end="url(#g7c)"/>
+
+<rect x="10" y="98" width="144" height="94" rx="8" class="good"/>
+<text x="82" y="120" text-anchor="middle" class="b">Cache hit</text>
+<text x="82" y="140" text-anchor="middle" class="xs">execs native binary</text>
+<text x="82" y="158" text-anchor="middle" class="xs">in a few ms</text>
+<text x="82" y="178" text-anchor="middle" class="xs f-good b">0 recompiles</text>
+
+<rect x="166" y="98" width="144" height="94" rx="8" class="acc"/>
+<text x="238" y="120" text-anchor="middle" class="b">Cache miss</text>
+<text x="238" y="140" text-anchor="middle" class="xs">writes new folder</text>
+<text x="238" y="158" text-anchor="middle" class="xs">never clobbers live</text>
+<text x="238" y="178" text-anchor="middle" class="xs f-acc b">atomic publish</text>
+
+<text x="160" y="220" text-anchor="middle" class="mono xs"><%= lang_cli %> cache gc --days 30 skips in-use binaries</text>
+</svg>
+<figcaption>Figure 2. Content-addressed caching (<span class="badge b-works">Works today</span>): editing a file creates a new cache entry rather than overwriting an executable another terminal might still be running.</figcaption>
+</figure>
+
+<pre data-example="runnable" data-match="lines"><code><span class="cmd">$ jayotee cache path</span>
+<span class="out">cache_home=...
+run_cache=.../run</span></code></pre>
+<p>By default your cache sits under <code>~/Library/Caches/Jayotee</code> on macOS and <code>$XDG_CACHE_HOME/jayotee</code> (or <code>~/.cache/jayotee</code>) on Linux (<a href="jayotee-guide-start-here-first-steps-1.html#cache">Guide 1: First steps</a>). Even after you edit a file, <%= lang_name %> caches compiled standard library modules on disk so repeat builds finish in a fraction of a second, and recovers cleanly if a cache file is ever truncated or corrupted. The run cache never overwrites a binary that's already running; preview or prune entries unused for 30 days with <code>jayotee cache gc</code>:</p>
+<pre data-example="runnable" data-match="lines" data-timeout="120" data-setup="export JAYOTEE_CACHE_HOME=$PWD/.jyt-cache"><code><span class="cmd">$ jayotee cache gc --dry-run</span>
+<span class="out">cache_gc_removed=... all=false days=30 dry_run=true skipped_in_use=... reclaimed_orphan=...</span></code></pre>
+
+<h2 id="targets" data-doc-purpose="Find the target and platform constraints.">4. Which OS targets work today — and how does <code>bootstrap.c</code> cold-build <%= lang_name %>?</h2>
+<p><span class="badge b-works">Works today</span> on macOS (Apple Silicon) and Linux (x64 and arm64); <span class="badge b-partly">Partly works</span> for cross-OS <code>--target</code> linking and Windows x64 builds. On a clean machine with only a C compiler and Clang/LLVM, <code>bootstrap.c</code> cold-builds <%= lang_name %> from scratch — unpacking and verifying the compiler seed itself before self-hosting the compiler:</p>
+<figure class="fig" aria-labelledby="dg6-2-cap">
+<div class="dual-svg">
+<svg role="img" viewBox="0 0 320 356" aria-labelledby="dg6-2-title dg6-2-desc">
+<title id="dg6-2-title">Figure 3a: Supported operating systems and all 9 cross-compile target profiles</title>
+<desc id="dg6-2-desc">Stacked platform cards. macOS arm64 (darwin-arm64, plus darwin-x64 target): compiler and built apps work today. Linux x64 and arm64 (linux-x64, linux-arm64, linux-musl-x64): compiler, built apps, and container images work today. Windows &amp; Android target profiles (windows-x64, windows-gnu-x64, android-arm64-v8a, android-x86_64): partly works. Cross-OS <%= lang_cli %> build --target across all 9 profiles: target-aware MIR/LLVM codegen works today; cross-OS final linking partly works (requires a target cross-linker/sysroot or container), while bundled hermetic lld + staged runtime archives/stubs are decided and coming.</desc>
+<text x="10" y="20" class="sm b">Host &amp; 9 target profiles (v0.99.617a)</text>
+
+<rect x="8" y="32" width="304" height="68" rx="8" class="good"/>
+<text x="18" y="52" class="b">macOS arm64</text><text x="302" y="52" text-anchor="end" class="xs f-good b">works today</text>
+<text x="18" y="71" class="mono xs">darwin-arm64 · darwin-x64</text>
+<text x="18" y="88" class="xs">Compiler, native binaries, iOS/tvOS/Android host</text>
+
+<rect x="8" y="108" width="304" height="68" rx="8" class="good"/>
+<text x="18" y="128" class="b">Linux x64 &amp; arm64</text><text x="302" y="128" text-anchor="end" class="xs f-good b">works today</text>
+<text x="18" y="147" class="mono xs">linux-x64 · linux-arm64 · linux-musl-x64</text>
+<text x="18" y="164" class="xs">Compiler, binaries &amp; Alpine 3.21 containers</text>
+
+<rect x="8" y="184" width="304" height="72" rx="8" class="warnb"/>
+<text x="18" y="204" class="b">Windows &amp; Android targets</text><text x="302" y="204" text-anchor="end" class="xs f-warn b">partly works</text>
+<text x="18" y="223" class="mono xs">windows-x64 · windows-gnu-x64</text>
+<text x="18" y="241" class="mono xs">android-arm64-v8a · android-x86_64</text>
+
+<rect x="8" y="264" width="304" height="82" rx="8" class="acc"/>
+<text x="18" y="284" class="b">Cross-OS --target (9 profiles)</text><text x="302" y="284" text-anchor="end" class="xs f-warn b">partly works</text>
+<text x="18" y="303" class="xs">MIR/LLVM codegen works today; cross-OS link</text>
+<text x="18" y="320" class="xs">needs cross-linker/container · bundled lld +</text>
+<text x="18" y="337" class="xs f-acc b">staged runtime stubs: decided and coming</text>
+</svg>
+
+<svg role="img" viewBox="0 0 320 356" aria-labelledby="dg6-2b-title dg6-2b-desc">
+<title id="dg6-2b-title">Figure 3b: Pure-C11 bootstrap.c cold toolchain build</title>
+<desc id="dg6-2b-desc">Top to bottom flow for cold-bootstrapping <%= lang_name %> on a clean Mac or Alpine Linux container with only a C11 compiler (works today): 1. cc -O2 -std=c11 bootstrap.c -o build/bootstrap compiles the standalone C11 bootstrapper with built-in .xz decompression and SHA-256 checks (zero Ruby or Make required). 2. ./build/bootstrap verifies seed/SHA256SUMS, unpacks seed/*.c.tar.xz, and builds Stage 1. 3. tools/jyt_bootstrap.jyt proves the Stage 1 -&gt; Stage 2 == Stage 3 self-hosting fixpoint and installs bin/<%= lang_cli %>.</desc>
+<defs>
+<marker id="g7b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--mid)"/></marker>
+</defs>
+<text x="10" y="20" class="sm b">Pure-C11 cold bootstrap · works today</text>
+
+<rect x="12" y="32" width="296" height="86" rx="8" class="acc"/>
+<text x="160" y="53" text-anchor="middle" class="b">1. Compile bootstrap.c (C11)</text>
+<text x="160" y="73" text-anchor="middle" class="mono xs">cc -O2 -std=c11 bootstrap.c</text>
+<text x="160" y="92" text-anchor="middle" class="xs">Built-in .xz unpack + SHA-256</text>
+<text x="160" y="108" text-anchor="middle" class="xs">0 Ruby · 0 Make required</text>
+<line x1="160" y1="118" x2="160" y2="140" class="ln" marker-end="url(#g7b)"/>
+
+<rect x="12" y="142" width="296" height="82" rx="8" class="box"/>
+<text x="160" y="163" text-anchor="middle" class="b">2. Verify &amp; unpack seed</text>
+<text x="160" y="183" text-anchor="middle" class="mono xs">./build/bootstrap --jobs 4 release</text>
+<text x="160" y="201" text-anchor="middle" class="xs">Checks seed/SHA256SUMS -&gt; Stage 1</text>
+<line x1="160" y1="224" x2="160" y2="246" class="ln" marker-end="url(#g7b)"/>
+
+<rect x="12" y="248" width="296" height="94" rx="8" class="good"/>
+<text x="160" y="270" text-anchor="middle" class="b">3. Stage 2 == Stage 3 fixpoint</text>
+<text x="160" y="290" text-anchor="middle" class="mono xs">tools/jyt_bootstrap.jyt</text>
+<text x="160" y="309" text-anchor="middle" class="xs">Self-hosts Pure-IR compiler -&gt; bin/<%= lang_cli %></text>
+<text x="160" y="328" text-anchor="middle" class="xs f-good b">works today · Mac &amp; Alpine Linux</text>
+</svg>
+</div>
+<figcaption id="dg6-2-cap">Figure 3. Left: host OS support and the 9 canonical <code>--target</code> profiles. Right: how a clean machine with only a C11 compiler + Clang/LLVM bootstraps <%= lang_name %> from <code>bootstrap.c</code> (<span class="badge b-works">Works today</span>).<sup><a href="#n2">2</a></sup></figcaption>
+</figure>
+
+<p><strong>There are no dumb questions — how do you install <%= lang_name %> on a fresh machine if the <%= lang_name %> compiler's written in <%= lang_name %>?</strong> We solve that chicken-and-egg problem with <code>bootstrap.c</code> in the repository root (<code>./install.sh --user</code> builds from source; <code>make dist-host</code> packages local host tarballs). When you run <code>./install.sh --user</code> (or build the Alpine Docker image), it compiles <code>bootstrap.c</code> with any standard C11 compiler (<code>cc -O2 -std=c11 bootstrap.c -o build/bootstrap</code>), checks <code>seed/SHA256SUMS</code>, decompresses <code>seed/*.c.tar.xz</code> in memory so you don't need Ruby or an external XZ tool, builds Stage 1, and lets <%= lang_name %> compile itself twice (<code>Stage 2 == Stage 3</code>) to prove bit-for-bit reproducibility.<sup><a href="#n2">2</a></sup></p>
+<p>By default <code>jayotee build</code> targets your host machine. Pass <code>--target &lt;profile&gt;</code> (<span class="badge b-partly">Partly works</span>) to select any of the <strong>nine</strong> canonical Application Binary Interface (ABI) profiles in <code>HeyTargetProfile.jyt</code>: <code>darwin-arm64</code>, <code>darwin-x64</code>, <code>linux-x64</code>, <code>linux-arm64</code>, <code>linux-musl-x64</code>, <code>windows-x64</code>, <code>windows-gnu-x64</code>, <code>android-arm64-v8a</code>, or <code>android-x86_64</code> (<a href="jayotee-compiler-cross-compile-targets-3.html">Compiler 3: Cross-compile targets</a>). Target-aware MIR and LLVM codegen <strong>works today</strong> across all nine profiles; cross-OS final linking today requires a target cross-linker and sysroot on your host (or building natively inside a Linux container / Android Native Development Kit [NDK]), while bundling a hermetic <code>lld</code> linker with staged per-target runtime archives and import stubs is <strong>decided and coming</strong>:</p>
+<pre data-example="fragment" data-needs="a target cross-linker/sysroot or container for cross-OS final linking"><code>$ jayotee build --target linux-x64 health.jyt -o build/health-linux-x64
+$ jayotee build --target linux-arm64 health.jyt -o build/health-linux-arm64</code></pre>
+<p><strong>Windows, mobile, and native OS TLS everywhere:</strong> <code>--target windows-x64</code> and <code>--target windows-gnu-x64</code> emit 64-bit Windows code with <strong>native Windows TLS</strong> (no bundled OpenSSL needed on Windows), and <code>jayotee windows runtime-test-bundle --out FILE.zip</code> packages native Windows runtime tests to run on a Windows machine. Native macOS, Windows, iOS, Apple TV, and Android app builders (<code>jyt_native</code> and <code>.jytx</code>) live in <a href="jayotee-guide-apps-6.html">Guide 6: Apps</a>. Across Apple platforms, <strong>macOS, iOS, and Apple TV</strong> all use Apple's built-in networking and crypto frameworks automatically, Linux builds need <strong>zero <code>libssl-dev</code></strong> headers at compile time, and binaries that don't use TLS omit it completely.</p>
+
+<h2 id="containers" data-doc-purpose="Package an application in a container.">5. Build an 8 MB Alpine image and push to <code>ghcr.io</code> <span class="badge b-works">Works today</span></h2>
+<p><%= lang_name %>'s Linux container recipes (<code>docker/linux/alpine/Dockerfile</code> and <code>docker/linux/toolchain/Dockerfile</code>) cold-bootstrap <%= lang_name %> inside <code>alpine:3.21</code> via <code>cc -O2 -std=c11 bootstrap.c -o build/bootstrap &amp;&amp; JAYOTEE_LLVM_CC=clang ./build/bootstrap release</code>—with zero <code>libssl-dev</code> build dependency. You'll publish version-pinned images to your own GHCR namespace (<code>ghcr.io/YOUR_ORG/jayotee:0.99.617a</code> or local <code>jayotee-toolchain:0.99.617a</code>) so your builds pin an exact compiler tag and don't ever compile against a mystery <code>latest</code> layer.</p>
+<p><strong>Do this for your application:</strong> Use a two-stage <code>Dockerfile</code> — compile inside the toolchain image in Stage 1, then copy <em>only</em> the native binary into fresh <code>alpine:3.21</code> in Stage 2:</p>
+<pre data-example="fragment" data-needs="Docker and the <%= lang_name %> toolchain image (<%= lang_slug %>-toolchain:0.99.616a or ghcr.io/YOUR_ORG/<%= lang_slug %>-dev:0.99.616a)"><code># Stage 1: compile inside the version-pinned Alpine toolchain image
+FROM jayotee-toolchain:0.99.616a AS build
+WORKDIR /app
+COPY health.jyt .
+RUN jayotee build --release health.jyt -o /out/health
+
+# Stage 2: ship only the compiled native binary on minimal Alpine
+FROM alpine:3.21
+COPY --from=build /out/health /app/health
+EXPOSE 8087
+ENTRYPOINT ["/app/health"]</code></pre>
+<pre data-example="fragment" data-needs="Docker and ghcr.io registry credentials"><code>$ docker buildx build --platform linux/amd64 -t ghcr.io/YOUR_ORG/health:0.99.616a .
+$ docker run -d --rm --platform linux/amd64 -p 18087:8087 ghcr.io/YOUR_ORG/health:0.99.616a
+$ curl -s localhost:18087/health
+{"ok":true}</code></pre>
+<p><strong>What you'll see:</strong> An ~8 MB Alpine image plus one tiny native binary (a minimal CLI is ~62 KB, and an HTTP server stays well under 300 KB) — you won't find Clang, LLVM, or <code>.jyt</code> source inside the shipped container. If your server imports <code>stdlib:Tls</code> or <code>stdlib:Crypto</code> on Linux, add <code>RUN apk add --no-cache libssl3 libcrypto3</code> to Stage 2. For full <code>jyt_web</code> apps, the <code>jyt_container</code> package generates release Dockerfiles for you.</p>
+<div class="note warn"><p><strong>Watch out with <code>io_uring</code> inside Docker:</strong> On Linux, both default <code>Web.serve</code> and opt-in <code>JytWebPoller</code> support native <code>io_uring</code>, but Docker's default <code>seccomp</code> profile blocks <code>io_uring_setup</code>; <%= lang_name %> falls back cleanly to <code>epoll</code> unless your container <code>seccomp</code> profile permits <code>io_uring</code> syscalls (<a href="jayotee-guide-web-server-5.html#poller-containers">Guide 5 §10</a>).</p></div>
+
+<h2 id="kamal" data-doc-purpose="Follow the Kamal deployment workflow.">6. Cut traffic over with zero downtime via <code>jayotee-kamal</code> <span class="badge b-works">Works today</span></h2>
+<p><a href="https://kamal-deploy.org">Kamal</a> deploys containers onto your own Linux hosts over SSH and switches live traffic through <code>kamal-proxy</code> only after the new container answers 200 OK on <code>/health</code>. <%= lang_name %> wraps Kamal with <strong><code>jayotee-kamal</code></strong>, which pins your deployment to the exact immutable <code>@sha256:...</code> image digest you built and tested — and re-verifies that digest on every remote host after cutover:</p>
+<pre data-example="fragment" data-needs="a pushed ghcr.io image, Kamal, SSH access to a server and <%= lang_slug %>-kamal"><code>jayotee-kamal deploy/jayotee-kamal.yml verify-image
+jayotee-kamal deploy/jayotee-kamal.yml deploy</code></pre>
+<p><strong>What you'll see:</strong> <code>verified IMAGE@sha256:... service=NAME</code> before anything touches production, followed by <code>verified remote IMAGE@sha256:... on HOST</code> on each server. If a tag moved or a digest doesn't match, <code>jayotee-kamal</code> stops cold before starting a single container. When Kamal or Docker sends <code>SIGTERM</code> to retire the previous container, <%= lang_name %>'s <strong>graceful <code>SIGTERM</code> drain</strong> (<span class="badge b-works">Works today</span> in v0.99.617a, including <code>Distributed.drain(15_000)</code> for cluster nodes) lets active work finish and hands unstarted Job leases straight back to peers before exiting.</p>
+
+<figure class="fig" aria-labelledby="dg6-3-cap">
+<svg role="img" viewBox="0 0 320 434" aria-labelledby="dg6-3-title dg6-3-desc">
+<title id="dg6-3-title">Figure 4: End-to-end Alpine container and <%= lang_slug %>-kamal zero-downtime deploy pipeline</title>
+<desc id="dg6-3-desc">Five vertical stages (works today). 1. Build stage: FROM <%= lang_slug %>-toolchain:0.99.616a runs <%= lang_cli %> package ensure --locked and <%= lang_cli %> build --release app.jyt -o /out/app. 2. Runtime stage: FROM alpine:3.21 copies only /out/app (~8 MB total, zero compiler or source). 3. Registry: push ghcr.io/you/app@sha256:... immutable digest. 4. <%= lang_slug %>-kamal deploy: verifies digest, pulls on host, and boots new container beside the running one. 5. Health cutover: kamal-proxy checks GET /health; on 200 OK it switches traffic and drains the old container, or keeps the old container live if unhealthy.</desc>
+<defs>
+<marker id="g6c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--mid)"/></marker>
+</defs>
+<rect x="14" y="10" width="292" height="62" rx="8" class="warnb"/>
+<text x="160" y="31" text-anchor="middle" class="b">1. Build stage (toolchain)</text>
+<text x="160" y="50" text-anchor="middle" class="mono xs"><%= lang_cli %> package ensure --locked</text>
+<text x="160" y="65" text-anchor="middle" class="mono xs"><%= lang_cli %> build app.jyt -o /out/app</text>
+<line x1="160" y1="72" x2="160" y2="90" class="ln" marker-end="url(#g6c)"/>
+
+<rect x="14" y="92" width="292" height="60" rx="8" class="good"/>
+<text x="160" y="113" text-anchor="middle" class="b">2. Runtime stage (alpine:3.21)</text>
+<text x="160" y="132" text-anchor="middle" class="xs">~8 MB + binary · 0 compiler · 0 .jyt</text>
+<text x="160" y="146" text-anchor="middle" class="xs f-good b">works today</text>
+<line x1="160" y1="152" x2="160" y2="170" class="ln" marker-end="url(#g6c)"/>
+
+<rect x="14" y="172" width="292" height="58" rx="8" class="box"/>
+<text x="160" y="193" text-anchor="middle" class="b">3. Push to ghcr.io</text>
+<text x="160" y="213" text-anchor="middle" class="mono xs">ghcr.io/you/app@sha256:...</text>
+<line x1="160" y1="230" x2="160" y2="248" class="ln" marker-end="url(#g6c)"/>
+
+<rect x="14" y="250" width="292" height="62" rx="8" class="acc"/>
+<text x="160" y="271" text-anchor="middle" class="b">4. <%= lang_slug %>-kamal deploy</text>
+<text x="160" y="290" text-anchor="middle" class="xs">checks sha256 · boots new beside old</text>
+<text x="160" y="305" text-anchor="middle" class="xs">mounted volume keeps SQLite / data</text>
+<line x1="160" y1="312" x2="160" y2="330" class="ln" marker-end="url(#g6c)"/>
+
+<rect x="14" y="332" width="292" height="68" rx="8" class="good"/>
+<text x="160" y="353" text-anchor="middle" class="b">5. GET /health cutover</text>
+<text x="160" y="372" text-anchor="middle" class="xs">200 OK -&gt; kamal-proxy shifts traffic</text>
+<text x="160" y="390" text-anchor="middle" class="xs">Fails check? Old container stays live</text>
+
+<text x="160" y="421" text-anchor="middle" class="xs">Production hosts never hold <%= lang_name %> source or Clang</text>
+</svg>
+<figcaption id="dg6-3-cap">Figure 4. Two-stage Alpine build + digest-locked <code>jayotee-kamal</code> rollout (<span class="badge b-works">Works today</span>).</figcaption>
+</figure>
+
+<h2 id="deps" data-doc-purpose="Inspect installation layout and host dependencies.">7. Where are toolchains installed — and what host libraries remain?</h2>
+<p><span class="badge b-works">Works today</span></p>
+<p><%= lang_name %>'s installation rule is strict: neither an installed toolchain nor a binary it builds can lean on undeclared paths on a developer's laptop. In v0.99.617a, the entire self-contained hermetic SDK fits in a <strong>slim 49 MB</strong> distribution (<code>/opt/jayotee/0.99.617a</code> in Alpine runtime images or <code>~/.local/jayotee/VERSION</code> via <code>./install.sh --user</code>), run caches stay in your OS cache folder, and built apps find packaged native libraries relative to themselves (<code>@loader_path/../lib/jayotee/native</code> on macOS, <code>$ORIGIN/../lib/jayotee/native</code> on Linux) so they don't break when moved.</p>
+<p><strong>Zero Homebrew OpenSSL on macOS, zero <code>libssl-dev</code> on Linux, native TLS on Windows (<span class="badge b-works">Works today</span>):</strong> Desktop macOS, iOS, and Apple TV all use Apple's built-in networking and crypto frameworks automatically; Windows uses native system TLS; and Linux compiles cleanly without installing <code>libssl-dev</code> headers—at runtime, binaries that don't use TLS omit it altogether, and Linux TLS loads system shared libraries only when needed.<sup><a href="#n3">3</a></sup></p>
+
+<section class="notes" id="notes" aria-labelledby="notes-h">
+<h2 id="notes-h" data-doc-purpose="Follow the evidence notes and qualifications attached to this page.">Notes</h2>
+<ol>
+<li id="n1">Dead-stripped runtime link (zero compiler-node tables) and on-demand TLS/Crypto loading: commits <code>e18214</code>, <code>835943</code>.</li>
+<li id="n2">Pure-C11 cold bootstrap (<code>bootstrap.c</code> with built-in XZ decoder <code>runtime/jyt_xz_boot.h</code> + SHA-256 verification <code>runtime/hey_sha256.h</code> -&gt; Stage 1 -&gt; Stage 2 == Stage 3 fixpoint) and <code>alpine:3.21</code> container build layouts (<code>docker/linux/alpine/Dockerfile</code>, <code>docker/linux/toolchain/Dockerfile</code>): 0.99.614a.</li>
+<li id="n3">Modular 7-member ThinLTO <code>libhey_rt.a</code> archive (<code>core</code>, <code>containers</code>, <code>bigint</code>, <code>io_fs_proc</code>, <code>actors_jobs</code>, <code>net_web</code>, <code>tls_crypto</code>) with lazy static-table initialization (<code>examples/hello.jyt --release</code>: 72 KB on macOS arm64 with 912 B static BSS; 63,408 B / 61.9 KB Linux x86_64 ELF), zero-OpenSSL Apple <code>Network.framework</code> + <code>CommonCrypto</code> with automatic Mach-O framework linking, <code>--dev</code>/<code>--release</code>/<code>--emit-bc</code> profiles, and <code>.jytmod</code> prelude cache: 0.99.616a (commit <code>fe191d7d4</code>).</li>
+</ol>
+</section>
+<footer>
+<h3>Status of everything on this page</h3>
+<div class="scroll"><table>
+<tr><th>Feature</th><th>Status</th></tr>
+<tr><td><code>jayotee build [--dev|--release]</code>: standalone native executable (~72 KB macOS / ~62 KB Linux for <code>hello.jyt --release</code>)</td><td><span class="badge b-works">Works today</span></td></tr>
+<tr><td>Content-addressed run cache + on-disk standard library cache: <code>jayotee cache path</code>, <code>jayotee cache gc</code></td><td><span class="badge b-works">Works today</span></td></tr>
+<tr><td>Pure-C11 <code>bootstrap.c</code> cold toolchain bootstrap on macOS and Alpine/Ubuntu Linux</td><td><span class="badge b-works">Works today</span></td></tr>
+<tr><td><code>alpine:3.21</code> multi-stage container builds (<code>ghcr.io</code>) + <code>jayotee-kamal</code> digest-verified deploys</td><td><span class="badge b-works">Works today</span></td></tr>
+<tr><td><code>jayotee build --target &lt;profile&gt;</code> across all 9 canonical profiles (<code>darwin-arm64</code>, <code>darwin-x64</code>, <code>linux-x64</code>, <code>linux-arm64</code>, <code>linux-musl-x64</code>, <code>windows-x64</code>, <code>windows-gnu-x64</code>, <code>android-arm64-v8a</code>, <code>android-x86_64</code>)</td><td><span class="badge b-partly">Partly works</span> (target-aware codegen works today; cross-OS final linking requires a target cross-linker/sysroot or container; bundled hermetic <code>lld</code> + staged runtime stubs <span class="badge b-decided">Decided, coming</span>)</td></tr>
+<tr><td>Windows x64 (<code>windows-x64</code>, <code>windows-gnu-x64</code>): target profiles and native runtime test bundle; no standalone Windows compiler installer yet</td><td><span class="badge b-partly">Partly works</span></td></tr>
+<tr><td>Slim 49 MB hermetic SDK, zero <code>libssl-dev</code> on Linux, native Windows TLS, zero-OpenSSL Apple TLS, and graceful <code>SIGTERM</code> drain</td><td><span class="badge b-works">Works today</span></td></tr>
+</table></div>
+<h3>Read next</h3>
+<ul>
+<li><a href="jayotee-guide-lcode-coach-8.html">Guide 8: Writing idiomatic <%= lang_name %> with <code>jayotee-coach</code> and <code>lcode-jayotee</code></a></li>
+<li><a href="jayotee-guide-web-server-5.html">Guide 5: A web server in <%= lang_name %></a> (the <code>jyt_web</code> app you put inside that Alpine container)</li>
+<li><a href="jayotee-reference-commands-and-platforms-11.html">Reference 11: Commands and platforms</a></li>
+<li><a href="jayotee-reference-performance-10.html">Reference 10: Performance</a></li>
+<li><a href="jayotee-compiler-from-source-to-native-1.html">Compiler 1: How the <%= lang_name %> compiler turns source into native code</a></li>
+</ul>
+<p class="site-copyright" style="margin-top:0.75rem;font-size:0.85rem;opacity:0.78">© 2014–2027 JayTeeSF. All rights reserved.</p>
+</footer>
+</div>
+</body>
+</html>

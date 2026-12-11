@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="article-index-title" content="Actors 3: Should <%= lang_name %>&#39;s mailboxes have limits?">
+<meta name="article-date" content="2026-12">
+<meta name="jayotee-docs-group" content="history">
+<meta name="jayotee-docs-title" content="Should mailboxes have limits?">
+<meta name="jayotee-docs-purpose" content="Archived decision brief comparing ten runtimes on mailbox backpressure and ceilings; both Pony muting and C8 mailbox_ceiling now ship in Reference 4.">
+<meta name="jayotee-docs-rank" content="22">
+<meta name="article-bucket" content="articles">
+<meta name="article-index-rank" content="12">
+<meta name="article-index-desc" content="Archived decision brief: why <%= lang_name %> paired Pony-style sender backpressure with a fail-fast mailbox_ceiling (both now live in Reference 4).">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="../assets/jayotee/favicon.ico">
+<link rel="apple-touch-icon" href="../assets/jayotee/apple-touch-icon.png">
+<meta property="og:image" content="https://www.jayteesf.com/assets/jayotee/jayotee-og-1200x630.png">
+<meta name="description" content="How ten concurrency runtimes handle full mailboxes, why blocking sends deadlock cycles and silent drops lose work, and how <%= lang_name %>'s live backpressure + mailbox_ceiling works.">
+<meta name="article-desc" content="Archived decision brief: what ten actor and channel runtimes do when senders outrun a receiver, and why <%= lang_name %> chose Pony-style scheduler throttling backed by a fail-fast mailbox_ceiling.">
+<title>Should <%= lang_name %>'s Mailboxes Have Limits? (Decision Brief)</title>
+<style>
+:root{--bg:#f7f6f2;--ink:#17181c;--mid:#3a3d46;--muted:#5b5f6a;--line:#d3d0c8;--surface:#ffffff;--surface2:#efede7;
+--link:#1d4fb8;--acc:#1d4fb8;--acc-bg:#e7eefc;--good:#17703a;--good-bg:#e3f3e8;--warn:#875700;--warn-bg:#fcf1d6;--bad:#a8261d;--bad-bg:#fbe7e4;
+--code-bg:#f0eee8;--code-fg:#17181c}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#121317;--ink:#ececf0;--mid:#cfd1d8;--muted:#a6a9b3;--line:#3b3d45;--surface:#1b1c21;--surface2:#24262c;
+--link:#93b4ff;--acc:#93b4ff;--acc-bg:#1d2843;--good:#82d69c;--good-bg:#183024;--warn:#efc56a;--warn-bg:#382d17;--bad:#ff958a;--bad-bg:#3a1e1b;
+--code-bg:#1e1f25;--code-fg:#ececf0}}
+:root[data-theme="dark"]{--bg:#121317;--ink:#ececf0;--mid:#cfd1d8;--muted:#a6a9b3;--line:#3b3d45;--surface:#1b1c21;--surface2:#24262c;
+--link:#93b4ff;--acc:#93b4ff;--acc-bg:#1d2843;--good:#82d69c;--good-bg:#183024;--warn:#efc56a;--warn-bg:#382d17;--bad:#ff958a;--bad-bg:#3a1e1b;
+--code-bg:#1e1f25;--code-fg:#ececf0}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.62 system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:hidden}
+main{max-width:960px;margin:0 auto;padding:1.4rem 16px 4rem}
+a{color:var(--link);text-underline-offset:.16em}
+h1{font-size:clamp(1.9rem,5vw,2.75rem);line-height:1.12;margin:.3rem 0 .8rem}
+h2{font-size:1.42rem;line-height:1.24;margin:2.4rem 0 .5rem;padding-top:.55rem;border-top:1px solid var(--line)}
+p,li{max-width:74ch}
+.eyebrow{color:var(--muted);font-size:.88rem;margin:0}
+.lede{font-size:1.14rem;max-width:68ch;color:var(--mid)}
+.redirect-banner{background:var(--warn-bg);border:2px solid var(--warn);border-radius:10px;padding:.9rem 1.1rem;margin:.8rem 0 1.2rem}
+.redirect-banner p{margin:0}
+.summary{background:var(--acc-bg);border-left:5px solid var(--acc);border-radius:8px;padding:.8rem 1.05rem;margin:.8rem 0 1.1rem}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.88em;background:var(--code-bg);color:var(--code-fg);padding:.08em .3em;border-radius:4px;overflow-wrap:anywhere}
+pre{background:var(--code-bg);color:var(--code-fg);border:1px solid var(--line);border-radius:8px;padding:.85rem 1rem;overflow-x:auto;line-height:1.45;font-size:.89rem;margin:.5rem 0 1rem}
+pre code{background:transparent;padding:0;overflow-wrap:normal}
+pre.out{background:var(--surface);border-left:5px solid var(--good)}
+.runlabel{font-size:.78rem;color:var(--muted);margin:.6rem 0 .15rem;font-weight:700;letter-spacing:.03em;text-transform:uppercase}
+.fig{margin:1.2rem 0 1.45rem;padding:.85rem;background:var(--surface);border:1px solid var(--line);border-radius:12px}
+.fig svg{display:block;width:100%;max-width:430px;height:auto;margin:0 auto}
+.dual-svg{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:.85rem}
+.dual-svg svg{max-width:none;margin:0}
+.fig figcaption{color:var(--muted);font-size:.86rem;margin-top:.6rem;max-width:none}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:.91rem;margin:.6rem 0}
+th,td{border:1px solid var(--line);padding:.48rem .62rem;text-align:left;vertical-align:top}
+th{background:var(--surface2)}
+.badge{display:inline-block;padding:.05rem .48rem;border-radius:999px;font-size:.75rem;font-weight:700;border:1px solid currentColor;white-space:nowrap;vertical-align:.06em}
+.b-works{background:var(--good-bg);color:var(--good)}
+svg text{fill:var(--ink);font-family:system-ui,-apple-system,"Segoe UI",sans-serif;font-size:13.5px}
+svg .mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px}
+svg .muted{fill:var(--muted)}
+svg .small{font-size:12px}
+svg .bold{font-weight:700}
+svg .box{fill:var(--surface);stroke:var(--line);stroke-width:1.5}
+svg .box2{fill:var(--surface2);stroke:var(--line);stroke-width:1.5}
+svg .acc{fill:var(--acc-bg);stroke:var(--acc);stroke-width:1.6}
+svg .good{fill:var(--good-bg);stroke:var(--good);stroke-width:1.6}
+svg .warn{fill:var(--warn-bg);stroke:var(--warn);stroke-width:1.6}
+svg .bad{fill:var(--bad-bg);stroke:var(--bad);stroke-width:1.6}
+svg .t-good{fill:var(--good)}svg .t-bad{fill:var(--bad)}svg .t-acc{fill:var(--acc)}svg .t-warn{fill:var(--warn)}
+footer{margin-top:2.8rem;padding-top:1rem;border-top:1px solid var(--line);color:var(--muted);font-size:.9rem}
+@media(max-width:700px){.fig{padding:.6rem}}
+</style>
+<link rel="stylesheet" href="jayotee-docs-navigation.css">
+</head>
+<body>
+<nav class="jayotee-docs-nav" aria-label="<%= lang_name %> documentation"><a class="jayotee-nav-brand" href="jayotee-docs-index.html" aria-label="<%= lang_name %> home"><picture><source srcset="../assets/jayotee/jayotee-wordmark-dark-1200.png" media="(prefers-color-scheme: dark)"><img src="../assets/jayotee/jayotee-wordmark-300.png" alt="<%= lang_name %>" height="28"></picture></a><a href="jayotee-docs-index.html">← <%= lang_name %> docs index</a><span aria-hidden="true">·</span><a href="jayotee-guide-start-here-first-steps-1.html">Start here: First steps (Guide 1)</a></nav>
+<main>
+<p class="eyebrow"><a href="index.html">&larr; Articles</a> · Archived decision brief · audited against v0.99.617a</p>
+<h1>When fast senders flood a slow actor, what should give?</h1>
+
+<div class="redirect-banner" role="note">
+<p><strong>Decision shipped!</strong> Both parts of this ruling—Pony-style sender throttling and the fail-fast <code>mailbox_ceiling</code> guard—plus v0.99.617a's 30-second turn budgets and 5-second graceful-then-interrupt stop ship today; go straight to <a href="jayotee-reference-actors-and-failure-4.html#next"><strong>Reference 4 §9: Mailboxes and ceilings</strong></a> for live syntax and runnable examples. We've kept this compact brief online to preserve the cross-runtime trade-off record (see the <a href="../jayotee-bench-scorecard.html">latest scorecard</a> for live numbers).</p>
+</div>
+
+<p class="lede">Ten producers fire messages at one slow database-writer actor. Something's got to give: either random-access memory (RAM) grows until the operating system (OS) kills your process, senders block and risk cycle deadlocks, messages drop on the floor, or the runtime throttles senders and caps the blast radius.</p>
+
+<section class="summary">
+<h2 id="short-version" data-doc-purpose="Get the earlier mailbox policy question." style="border:0;margin:0 0 .4rem;padding:0;font-size:1.15rem"><%= lang_name %>'s ruling (Option B + Option E) <span class="badge b-works">works today</span></h2>
+<p style="margin:0"><code>send target, msg</code> stays a non-blocking statement that never drops mail and never returns an error you can forget to check. When a receiver falls behind, the scheduler pauses fast senders between turns (Option B, Pony muting). If an external burst still pushes a mailbox past its hard ceiling (<code>spawn Slow(mailbox_ceiling: N)</code>, default 1,048,576), the overloaded receiver fails fast with <code>budget: mailbox_ceiling</code> so its supervisor can act (Option E).</p>
+</section>
+
+<h2 id="what-jayotee-does" data-doc-purpose="Read the mailbox behavior recorded by the essay.">1. What runs in <%= lang_name %> v0.99.617a right now?</h2>
+<p class="runlabel">mailbox_guard.jyt</p><pre data-example="runnable" data-file="mailbox_guard.jyt"><code>actor Slow
+  receive msg
+  sleep 40
+end
+
+program
+  let s = spawn Slow(mailbox_ceiling: 2)
+  let mon = monitor(s)
+  send s, &#39;a&#39;
+  send s, &#39;b&#39;
+  send s, &#39;c&#39;
+  send s, &#39;d&#39;
+  sleep 80
+  says monitor_info(mon).reason
+end</code></pre>
+<p class="runlabel">What you'll see</p><pre class="out" data-example="runnable"><code>$ jayotee mailbox_guard.jyt
+jayotee: actor Slow (pid 1) passed its mailbox ceiling of 2
+budget: mailbox_ceiling (4 queued, ceiling 2)
+$ echo $?
+0</code></pre>
+
+<h2 id="the-six-things-a-runtime-can-do-when-a-mailbox-is-full" data-doc-purpose="Compare six responses to a full mailbox.">2. What are the six ways any runtime can answer a full mailbox?</h2>
+<p>Every single-mechanism answer trades an Out-Of-Memory (OOM) crash for cycle deadlocks, boilerplate error plumbing, or lost data—which is why <%= lang_name %> pairs two mechanisms instead:</p>
+
+<figure class="fig">
+<div class="dual-svg">
+<svg viewBox="0 0 320 356" role="img" aria-labelledby="mb1t mb1d">
+<title id="mb1t">Four mailbox overflow policies <%= lang_name %> rejected as defaults</title>
+<desc id="mb1d">Four rejected defaults: 1. Unbounded grow (Out-Of-Memory OOM kills whole process); 2. Block sender on full (deadlocks A &lt;-&gt; B cycles); 3. Return try_send error (forces boilerplate at every send); 4. Silently drop oldest/newest (corrupts commands like 'charge').</desc>
+<rect x="6" y="6" width="308" height="344" rx="12" class="box2"/>
+<text x="16" y="27" class="bold t-bad">4 rejected defaults</text>
+<text x="16" y="42" class="small muted">Why <%= lang_name %>'s B + E pair works today</text>
+
+<rect x="18" y="48" width="284" height="64" rx="7" class="bad"/>
+<text x="28" y="69" class="bold">1. Grow forever (unbounded)</text>
+<text x="28" y="90" class="small t-bad">Out-Of-Memory (OOM) kills process</text>
+
+<rect x="18" y="120" width="284" height="64" rx="7" class="bad"/>
+<text x="28" y="141" class="bold">2. Block sender inside turn</text>
+<text x="28" y="162" class="small t-bad">Deadlocks immediately when A &lt;-&gt; B cycle</text>
+
+<rect x="18" y="192" width="284" height="64" rx="7" class="bad"/>
+<text x="28" y="213" class="bold">3. Return full error (try_send)</text>
+<text x="28" y="234" class="small t-bad">Every send needs error/retry plumbing</text>
+
+<rect x="18" y="264" width="284" height="68" rx="7" class="bad"/>
+<text x="28" y="285" class="bold">4. Silently drop mail</text>
+<text x="28" y="306" class="small t-bad">Losing {kind: 'charge'} breaks correctness</text>
+</svg>
+
+<svg viewBox="0 0 320 356" role="img" aria-labelledby="mb2t mb2d">
+<title id="mb2t"><%= lang_name %>'s combined B plus E policy: scheduler muting plus C8 mailbox_ceiling</title>
+<desc id="mb2d">Works today in 0.99.616a: Option B pauses fast actor senders in the scheduler so ordinary bursts smooth out with zero drops (aided by small inline message payloads); Option E (mailbox_ceiling, default 1,048,576) checks backlog on the receiver side and fails only the overloaded actor so its supervisor can restart or shed load.</desc>
+<rect x="6" y="6" width="308" height="344" rx="12" class="box2"/>
+<text x="16" y="29" class="bold t-good"><%= lang_name %>: B + E</text>
+<rect x="202" y="13" width="102" height="22" rx="11" class="good"/>
+<text x="253" y="28" text-anchor="middle" class="small bold t-good">works today</text>
+
+<rect x="18" y="48" width="284" height="128" rx="8" class="acc"/>
+<text x="28" y="71" class="bold">5 / Option B: Pony muting</text>
+<text x="28" y="94" class="small">Scheduler pauses fast senders between</text>
+<text x="28" y="114" class="small">turns when receiver backlog rises</text>
+<text x="28" y="136" class="small t-acc bold">0 language changes · 0 cycle deadlocks</text>
+<text x="28" y="156" class="small muted">Handles internal fan-in smoothly</text>
+
+<rect x="18" y="190" width="284" height="142" rx="8" class="good"/>
+<text x="28" y="213" class="bold">6 / Option E: C8 mailbox_ceiling</text>
+<text x="28" y="236" class="mono">spawn A(mailbox_ceiling: 2)</text>
+<text x="28" y="258" class="small">Default 1,048,576; checked by receiver</text>
+<text x="28" y="280" class="small">so send pays 0 table lookup overhead</text>
+<text x="28" y="302" class="small t-good bold">Fails only that actor -&gt; supervisor acts</text>
+</svg>
+</div>
+<figcaption>Figure 1. Scheduler throttling handles everyday producer/consumer skew; the hard ceiling stops external bursts from taking down the process (<span class="badge b-works">works today</span>).</figcaption>
+</figure>
+
+<h2 id="what-other-runtimes-do" data-doc-purpose="Read how other runtimes handle mailbox pressure.">3. What do Erlang, Go, Tokio, Pony, Akka, and Swift do?</h2>
+<div class="scroll"><table>
+<thead><tr><th>Runtime</th><th>Default queue</th><th>Overload mechanism</th></tr></thead>
+<tbody>
+<tr><td><strong>Erlang / Bogdan's Erlang Abstract Machine (BEAM)</strong></td><td>Unbounded</td><td>Synchronous <code>gen_server:call</code> pacing, GenStage demand, optional <code>max_heap_size</code> kill.</td></tr>
+<tr><td><strong>Go</strong></td><td>Unbuffered / fixed channel</td><td><code>ch &lt;- x</code> suspends the sender goroutine (cycles of waiting goroutines deadlock).</td></tr>
+<tr><td><strong>Rust / Tokio</strong></td><td>Explicit <code>mpsc::channel(n)</code></td><td><code>send().await</code> suspends; <code>try_send</code> returns an error to the caller.</td></tr>
+<tr><td><strong>Pony</strong></td><td>Unbounded</td><td>Automatic scheduler muting pauses senders feeding an overloaded actor.</td></tr>
+<tr><td><strong>Akka / Swift / Orleans</strong></td><td>Unbounded</td><td>Opt-in bounded dead-lettering (Akka), stream policies (Swift), or gateway load shedding (Orleans).</td></tr>
+</tbody></table></div>
+
+<h2 id="the-trade-offs-in-jayotee-s-terms" data-doc-purpose="Understand the overload and delivery trade-offs.">4. Why didn't <%= lang_name %> pick blocking sends or <code>try_send</code>?</h2>
+<p>Channel-first languages (Go, Kotlin) block on send because suspending mid-function is their everyday primitive—at the cost of cycle deadlocks in actor rings. Meanwhile, if you want bounded explicit refusal (<code>enqueue -&gt; false</code>), <%= lang_name %> already gives you <code>workers(...)</code> and <code>Jobs</code> (<a href="jayotee-reference-workers-jobs-streams-5.html">Reference 5</a>) where bounded rejection is the contract:</p>
+
+<figure class="fig">
+<svg viewBox="0 0 320 226" role="img" aria-labelledby="mb3t mb3d">
+<title id="mb3t">Why blocking send deadlocks actor cycles while <%= lang_name %> keeps send non-blocking</title>
+<desc id="mb3d">Top (rejected): Actor A and Actor B both block mid-turn waiting to send into each other's full queue, freezing both forever. Bottom (<%= lang_name %>, works today): actor send never blocks mid-turn; use workers(...) or Jobs when you want explicit bounded enqueue refusal.</desc>
+<rect x="6" y="6" width="308" height="214" rx="12" class="box2"/>
+<text x="16" y="28" class="bold">Cycle deadlock vs non-blocking send</text>
+<rect x="18" y="40" width="284" height="78" rx="8" class="bad"/>
+<text x="28" y="61" class="bold t-bad">Blocking send: A &lt;-&gt; B deadlock</text>
+<text x="28" y="82" class="small">A waits on full B · B waits on full A</text>
+<text x="28" y="101" class="small muted">Neither turn can finish to drain its queue</text>
+<rect x="18" y="128" width="284" height="80" rx="8" class="good"/>
+<text x="28" y="150" class="bold t-good"><%= lang_name %>: non-blocking send (works today)</text>
+<text x="28" y="171" class="small">Turns finish &amp; drain; scheduler mutes between turns</text>
+<text x="28" y="191" class="small muted">Want explicit refusal? Use workers(...) / Jobs</text>
+</svg>
+<figcaption>Figure 2. Keeping <code>send</code> non-blocking inside a turn prevents mutual actor deadlocks (<span class="badge b-works">works today</span>).</figcaption>
+</figure>
+
+<h2 id="the-options-jayotee-weighed" data-doc-purpose="Compare the policies considered for <%= lang_name %>.">5. How the five candidate options scored</h2>
+<div class="scroll"><table>
+<thead><tr><th>Option</th><th>Changes <code>send</code>?</th><th>Hard RAM bound?</th><th>Decision</th></tr></thead>
+<tbody>
+<tr><td>A. Unbounded + metrics only</td><td>No</td><td>No</td><td>Refused alone (sees OOM coming, can't stop it)</td></tr>
+<tr><td>B. Pony-style scheduler backpressure</td><td>No</td><td>In practice</td><td><strong>Chosen</strong> (<span class="badge b-works">works today</span>)</td></tr>
+<tr><td>C. Opt-in <code>try_send</code> / drop policies</td><td>Yes</td><td>Opt-in only</td><td>Refused (use <code>workers</code>/<code>Jobs</code> for explicit refusal)</td></tr>
+<tr><td>D. Bounded default, sender blocks</td><td>Yes, breaking</td><td>Yes</td><td>Refused (deadlocks actor rings)</td></tr>
+<tr><td>E. Fail-fast <code>mailbox_ceiling</code> + supervision</td><td>No</td><td>Yes</td><td><strong>Chosen</strong> behind B (<span class="badge b-works">works today</span>)</td></tr>
+</tbody></table></div>
+
+<h2 id="why-b-plus-e" data-doc-purpose="Read the reasoning behind the selected combination.">6. Why B + E works better together than either one alone</h2>
+<p>Pony muting alone can't slow down an external Hypertext Transfer Protocol (HTTP) flood arriving from outside the actor pool, while a ceiling alone would kill actors on harmless micro-bursts. Pairing them lets internal actors self-pace quietly while guaranteeing a runaway queue stops one actor—so it won't take down your whole server:</p>
+
+<figure class="fig">
+<div class="dual-svg">
+<svg viewBox="0 0 320 272" role="img" aria-labelledby="mb4t mb4d">
+<title id="mb4t">Option B handling internal actor skew via scheduler sender muting</title>
+<desc id="mb4d">Works today: Fast internal actors push into a slow actor; scheduler pauses fast senders between turns until the receiver drains below watermark, giving zero drops and zero actor crashes.</desc>
+<rect x="6" y="6" width="308" height="260" rx="12" class="box2"/>
+<text x="16" y="29" class="bold">Internal skew: Option B</text>
+<rect x="202" y="13" width="102" height="22" rx="11" class="good"/>
+<text x="253" y="28" text-anchor="middle" class="small bold t-good">works today</text>
+<rect x="18" y="46" width="284" height="62" rx="8" class="acc"/>
+<text x="28" y="68" class="bold">1. Fast actors outrun receiver</text>
+<text x="28" y="90" class="small">Backlog rises during a local fan-in burst</text>
+<rect x="18" y="118" width="284" height="62" rx="8" class="box"/>
+<text x="28" y="140" class="bold">2. Scheduler mutes senders</text>
+<text x="28" y="162" class="small">Fast senders pause cleanly between turns</text>
+<rect x="18" y="190" width="284" height="62" rx="8" class="good"/>
+<text x="28" y="212" class="bold t-good">3. Receiver catches up</text>
+<text x="28" y="234" class="small t-good">0 dropped messages · 0 crashes</text>
+</svg>
+
+<svg viewBox="0 0 320 272" role="img" aria-labelledby="mb5t mb5d">
+<title id="mb5t">Option E stopping external HTTP floods via fail-fast mailbox_ceiling</title>
+<desc id="mb5d">Works today: External HTTP or socket traffic floods an edge actor outside scheduler muting; crossing mailbox_ceiling fails only that overloaded actor with budget: mailbox_ceiling so its supervisor restarts or sheds load before OOM.</desc>
+<rect x="6" y="6" width="308" height="260" rx="12" class="box2"/>
+<text x="16" y="29" class="bold">External HTTP edge: Option E</text>
+<rect x="202" y="13" width="102" height="22" rx="11" class="good"/>
+<text x="253" y="28" text-anchor="middle" class="small bold t-good">works today</text>
+<rect x="18" y="46" width="284" height="62" rx="8" class="warn"/>
+<text x="28" y="68" class="bold">1. Unmuted external HTTP burst</text>
+<text x="28" y="90" class="small">Socket readers keep pushing past muting</text>
+<rect x="18" y="118" width="284" height="62" rx="8" class="bad"/>
+<text x="28" y="140" class="bold t-bad">2. Hits mailbox_ceiling</text>
+<text x="28" y="162" class="small">Receiver trips budget: mailbox_ceiling</text>
+<rect x="18" y="190" width="284" height="62" rx="8" class="good"/>
+<text x="28" y="212" class="bold t-good">3. Pooled supervisor acts</text>
+<text x="28" y="234" class="small t-good">1 actor fails fast · server avoids OOM</text>
+</svg>
+</div>
+<figcaption>Figure 3. Internal actor bursts smooth out via scheduler backpressure; external floods trip <code>mailbox_ceiling</code> before memory runs out (<span class="badge b-works">works today</span>).</figcaption>
+</figure>
+
+<h2 id="sleep-and-await-inside-an-actor" data-doc-purpose="Understand the essay’s distinction between sleeping and awaiting.">7. How do <code>sleep</code>, <code>await</code>, 30-second turn budgets, and 5-second graceful stop keep actors responsive?</h2>
+<p>Unlike Swift actors—where an <code>await</code> lets a second message mutate actor state mid-handler—<%= lang_name %> never interleaves two messages. <code>sleep ms</code> parks the actor on a lightweight 64 KB fiber (reclaiming unused stack pages back to the OS and letting other workers pick up ready timers) without releasing its turn lock, while <code>await handles, timeout_ms, tag</code> ends the turn cleanly so readiness arrives later as a fresh <code>io_completion</code> message.</p>
+<p>Mailbox limits protect memory, while <strong>turn budgets</strong> protect CPU time. In v0.99.617a, every actor turn carries a <strong>30-second hard turn budget</strong> so a runaway handler can't tie up a worker forever. And when you call <code>stop</code> (or cancel a running Job), <%= lang_name %> doesn't yank the rug out immediately—it gives the actor a <strong>5-second graceful window</strong> to finish its current turn and clean up, then interrupts it if it's still stuck. All four guards <span class="badge b-works">works today</span> in v0.99.617a (<a href="jayotee-reference-actors-and-failure-4.html#await">Reference 4 §4</a> and <a href="jayotee-reference-actors-and-failure-4.html#next">§9</a>).</p>
+
+<h2 id="sources" data-doc-purpose="Inspect the source references and background reading for this page.">8. Sources &amp; active documentation</h2>
+<ul>
+<li><strong>Current reference &amp; scorecards:</strong> <a href="jayotee-reference-actors-and-failure-4.html#next">Reference 4: Actors and failure (§9)</a>, <a href="jayotee-actors-million-actors-2.html">Actors 2: How <%= lang_name %> runs a million actors</a>, and the <a href="../jayotee-bench-scorecard.html">latest benchmark scorecard</a>.</li>
+<li><strong>Runtime references:</strong> <a href="https://tutorial.ponylang.io/runtime-basics/backpressure">Pony Backpressure</a>, <a href="https://ryhl.io/blog/actors-with-tokio/">Alice Ryhl: Actors with Tokio</a>, <a href="https://elixir-lang.org/blog/2016/07/14/announcing-genstage/">Elixir GenStage</a>, <a href="https://pekko.apache.org/docs/pekko/1.2/typed/mailboxes.html">Apache Pekko Mailboxes</a>, and <a href="https://forums.swift.org/t/se-0406-backpressure-support-for-asyncstream/66771">Swift SE-0406</a>.</li>
+</ul>
+
+<footer>
+  Archived decision brief · superseded for day-to-day usage by <a href="jayotee-reference-actors-and-failure-4.html#next">Reference 4: Actors and failure</a>. Companion historical note: <a href="jayotee-actors-design-1.html">Actors 1</a>.
+  <p class="site-copyright" style="margin-top:0.75rem;font-size:0.85rem;opacity:0.78">© 2014–2027 JayTeeSF. All rights reserved.</p>
+</footer>
+</main>
+</body>
+</html>
