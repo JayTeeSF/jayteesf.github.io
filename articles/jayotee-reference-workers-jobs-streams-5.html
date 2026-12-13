@@ -11,13 +11,13 @@
 <meta name="article-index-rank" content="05">
 <meta name="article-index-desc" content="Worker pools, Workers.map_parallel, Jobs (receipts, retries, backoff, idempotency, dead letters, partitions, journals) and parallel streams, and how to choose between them.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="icon" href="../assets/jayotee/favicon.ico">
-<link rel="apple-touch-icon" href="../assets/jayotee/apple-touch-icon.png">
-<meta property="og:image" content="https://www.jayteesf.com/assets/jayotee/jayotee-og-1200x630.png">
-<meta name="description" content="Jayotee's tools for stateless parallel and background work: worker pools and Workers.map_parallel, Jobs with receipts, retries, dead letters and journals, and bounded parallel streams. Measured costs and runnable examples.">
+<link rel="icon" href="../assets/jayotee/icon/favicon.ico">
+<link rel="apple-touch-icon" href="../assets/jayotee/icon/apple-touch-icon.png">
+<meta property="og:image" content="https://www.jayteesf.com/assets/jayotee/social/jayotee-1200x630.png">
+<meta name="description" content="JAyoTee's tools for stateless parallel and background work: worker pools and Workers.map_parallel, Jobs with receipts, retries, dead letters and journals, and bounded parallel streams. Measured costs and runnable examples.">
 <meta name="article-desc" content="Fan out CPU and I/O work without actor boilerplate: choose between Workers.map_parallel, bounded worker pools, durable Jobs with receipts and retries, and ordered parallel streams.">
-<meta name="article-index-title" content="Reference 5: Jayotee workers, Jobs and streams">
-<title>Jayotee workers, Jobs and streams</title>
+<meta name="article-index-title" content="Reference 5: JAyoTee workers, Jobs and streams">
+<title>JAyoTee workers, Jobs and streams</title>
 <style>
 :root{--bg:#f7f6f2;--ink:#17181c;--mid:#3a3d46;--muted:#5b5f6a;--line:#d3d0c8;--surface:#ffffff;--surface2:#efede7;
 --link:#1d4fb8;--acc:#1d4fb8;--acc-bg:#e7eefc;--good:#17703a;--good-bg:#e3f3e8;--warn:#875700;--warn-bg:#fcf1d6;--bad:#a8261d;--bad-bg:#fbe7e4;--violet:#5a3a9c;--violet-bg:#efe9fb;
@@ -101,14 +101,15 @@ svg .t-good{fill:var(--good)}svg .t-bad{fill:var(--bad)}svg .t-acc{fill:var(--ac
 sup>a[href^="#n"]{text-decoration:none;font-size:.75em;padding:0 .1em}
 </style>
 <link rel="stylesheet" href="jayotee-docs-navigation.css">
+<link rel="stylesheet" href="jayotee-brand-theme.css">
 </head>
 <body>
-<nav class="jayotee-docs-nav" aria-label="Jayotee documentation"><a class="jayotee-nav-brand" href="jayotee-docs-index.html" aria-label="Jayotee home"><picture><source srcset="../assets/jayotee/jayotee-wordmark-dark-1200.png" media="(prefers-color-scheme: dark)"><img src="../assets/jayotee/jayotee-wordmark-300.png" alt="Jayotee" height="28"></picture></a><a href="jayotee-docs-index.html">← Jayotee docs index</a><span aria-hidden="true">·</span><a href="jayotee-guide-start-here-first-steps-1.html">Start here: First steps (Guide 1)</a></nav>
+<nav class="jayotee-docs-nav" aria-label="JAyoTee documentation"><div class="jayotee-nav-group"><a class="jayotee-nav-brand" href="jayotee-docs-index.html" aria-label="JAyoTee home"><picture><source srcset="../assets/jayotee/wordmark/jayotee-lockup-dark.svg" media="(prefers-color-scheme: dark)"><img src="../assets/jayotee/wordmark/jayotee-lockup.svg" alt="JAyoTee" height="30"></picture></a><a href="jayotee-docs-index.html">← JAyoTee docs index</a><span aria-hidden="true">·</span><a href="jayotee-guide-start-here-first-steps-1.html">Start here: First steps (Guide 1)</a></div><div class="jayotee-nav-links"><a href="../packages/index.html">Packages</a><a class="jayotee-nav-kit" href="../jayotee/kit/index.html">Brand kit</a></div></nav>
 <div class="wrap">
 <p class="eyebrow">Reference 5 of 11 · toolchain v0.99.617a</p>
 <h1>Workers, Jobs and streams: run parallel work without the plumbing</h1>
 
-<nav class="youarehere" aria-label="Where this page sits in the Jayotee documentation">
+<nav class="youarehere" aria-label="Where this page sits in the JAyoTee documentation">
 <a href="jayotee-docs-index.html">Index</a>
 <a href="jayotee-reference-the-language-1.html">Reference 1: Language</a>
 <a href="jayotee-reference-actors-and-failure-4.html">Reference 4: Actors and failure</a>
@@ -118,7 +119,7 @@ sup>a[href^="#n"]{text-decoration:none;font-size:.75em;padding:0 .1em}
 <a href="jayotee-reference-performance-10.html">Reference 10: Performance</a>
 </nav>
 
-<p class="lede">You want to resize a thousand uploaded images, parse a multi-megabyte Comma-Separated Values (CSV) file, or send a welcome email that mustn't go out twice—without stalling your web server. None of those tasks needs long-lived private state, so spawning an actor just to wrap a function is extra ceremony. Jayotee gives you three stateless tools instead: <strong>worker pools</strong> (plus one-line <code>Workers.map_parallel</code>) for fast parallel fan-out, <strong>Jobs</strong> when you need receipts, retries, and dead letters, and <strong>streams</strong> for ordered <code>.map</code> and <code>.filter</code> chains.</p>
+<p class="lede">You want to resize a thousand uploaded images, parse a multi-megabyte Comma-Separated Values (CSV) file, or send a welcome email that mustn't go out twice—without stalling your web server. None of those tasks needs long-lived private state, so spawning an actor just to wrap a function is extra ceremony. JAyoTee gives you three stateless tools instead: <strong>worker pools</strong> (plus one-line <code>Workers.map_parallel</code>) for fast parallel fan-out, <strong>Jobs</strong> when you need receipts, retries, and dead letters, and <strong>streams</strong> for ordered <code>.map</code> and <code>.filter</code> chains.</p>
 
 <div class="summary"><strong>Your first parallel win in 14 lines</strong>
 <code>Workers.map_parallel</code>, <code>worker</code> + <code>workers(...)</code>, <code>job Name … end</code>, <code>Jobs.ensure</code>, <code>Jobs.ensure_enqueued</code>, <code>Jobs.lookup</code>, <code>Jobs.define</code>, retries, backoff, idempotency keys, <code>partition_by</code>, 5-second graceful-then-interrupt cancellation, dead letters, local journals, and parallel streams all <span class="badge b-works">works today</span> in v0.99.617a. Every queue is bounded and pushes back when full instead of eating memory, a crash inside an attempt fails only that attempt, and the shared worker pool pairs 10 ms cooperative loop preemption with cross-worker timer stealing so heavy compute items never starve backoff retries or sleeping workers.<sup><a href="#n1">1</a></sup></div>
@@ -196,7 +197,7 @@ $ echo $?
 <text x="26" y="390" class="bold">5. Raw bounded parallel queue?</text>
 <text x="26" y="407" class="small">-&gt; workers(W, count: 8, capacity: 1024)</text>
 </svg>
-<figcaption>Figure 1. Every parallel tool runs the same compiled Jayotee code inside a thicker or thinner envelope—add only the guarantees you need (<span class="badge b-works">works today</span>).</figcaption>
+<figcaption>Figure 1. Every parallel tool runs the same compiled JAyoTee code inside a thicker or thinner envelope—add only the guarantees you need (<span class="badge b-works">works today</span>).</figcaption>
 </figure>
 
 <div class="scroll"><table class="choose">
@@ -228,9 +229,9 @@ $ echo $?
 </tbody></table></div>
 
 <h3 id="tradeoffs">What each envelope costs, measured</h3>
-<p>One Jayotee benchmark (<code>tradeoffs.jyt</code>) runs identical CPU-bound and 10 ms I/O-wait workloads across all five tools.<sup><a href="#n5">5</a></sup> Numbers below are medians of five runs on a 12-core Apple M3 Pro (for the full quiet-host Apple M5 Ultra and Linux x86_64 scorecards, see <a href="jayotee-reference-performance-10.html#score">Reference 10 §2</a> and the <a href="../jayotee-bench-scorecard.html">latest scorecard</a>):</p>
+<p>One JAyoTee benchmark (<code>tradeoffs.jyt</code>) runs identical CPU-bound and 10 ms I/O-wait workloads across all five tools.<sup><a href="#n5">5</a></sup> Numbers below are medians of five runs on a 12-core Apple M3 Pro (for the full quiet-host Apple M5 Ultra and Linux x86_64 scorecards, see <a href="jayotee-reference-performance-10.html#score">Reference 10 §2</a> and the <a href="../jayotee-bench-scorecard.html">latest scorecard</a>):</p>
 <div class="scroll"><table>
-<thead><tr><th>Jayotee tool</th><th>1 item sent &amp; answered</th><th>&times; plain call</th><th>Parallel pays above</th><th>Rust</th><th>Go</th><th>C</th></tr></thead><tbody>
+<thead><tr><th>JAyoTee tool</th><th>1 item sent &amp; answered</th><th>&times; plain call</th><th>Parallel pays above</th><th>Rust</th><th>Go</th><th>C</th></tr></thead><tbody>
 <tr><td>plain <code>fn</code></td><td>63 ns (61–65)</td><td>1&times;</td><td>immediate</td><td>&lt; 1 ns (inlined)</td><td>2 ns</td><td>5 ns</td></tr>
 <tr><td><code>actor</code> message</td><td>0.59 &micro;s (0.58–0.60)</td><td>~9&times;</td><td>6 &micro;s</td><td>7.3 &micro;s (Tokio); 6.5 &micro;s (Ractor)</td><td>0.22 &micro;s (goroutine + chan)</td><td>no stdlib actor</td></tr>
 <tr><td>worker pool item</td><td>0.76 &micro;s (0.74–0.79)</td><td>~12&times;</td><td>8 &micro;s</td><td>0.23 &micro;s (crossbeam)</td><td>0.21 &micro;s (goroutine pool)</td><td>4.6 &micro;s (pthreads)</td></tr>
@@ -238,7 +239,7 @@ $ echo $?
 <tr><td>stream element</td><td>25 &micro;s (23–44)</td><td>~390&times;</td><td>0.25 ms</td><td>0.08 &micro;s (Rayon)</td><td>0.32 &micro;s (goroutines)</td><td>no stdlib stream</td></tr>
 </tbody></table></div>
 <div class="scroll"><table>
-<thead><tr><th>Idle memory footprint</th><th>Jayotee</th><th>Rust</th><th>Go</th><th>C</th></tr></thead><tbody>
+<thead><tr><th>Idle memory footprint</th><th>JAyoTee</th><th>Rust</th><th>Go</th><th>C</th></tr></thead><tbody>
 <tr><td>1 idle actor</td><td>172 bytes</td><td>2.4 KB (Tokio task in harness)</td><td>2.9 KB (goroutine)</td><td>no stdlib actor</td></tr>
 <tr><td>1 idle worker pool</td><td>1.6 KB</td><td>not measured</td><td>2.9 KB</td><td>3.6 KB (1 pthread)</td></tr>
 </tbody></table></div>
@@ -808,7 +809,7 @@ $ echo $?
 
 <h2 id="more" data-doc-purpose="Find cancellation, partitioning and adaptive scaling policies.">6. How do I cancel queued work, partition by key, or auto-scale?</h2>
 <h3>Cancel queued or stuck work with a 5-second grace window</h3>
-<p><span class="badge b-works">works today</span> <code>Jobs.cancel(job, receipt)</code> removes work that's still waiting in the queue right away (marking <code>cancelled: true</code>). If an attempt is already running, Jayotee asks it to stop gracefully and gives it a 5-second window to finish cleanly—if it's still stuck after 5 seconds, Jayotee interrupts it at the next safe point so one runaway item can't wedge your pool or hang a shutdown:</p>
+<p><span class="badge b-works">works today</span> <code>Jobs.cancel(job, receipt)</code> removes work that's still waiting in the queue right away (marking <code>cancelled: true</code>). If an attempt is already running, JAyoTee asks it to stop gracefully and gives it a 5-second window to finish cleanly—if it's still stuck after 5 seconds, JAyoTee interrupts it at the next safe point so one runaway item can't wedge your pool or hang a shutdown:</p>
 <p class="runlabel">job_cancel.jyt</p><pre data-example="runnable" data-file="job_cancel.jyt"><code>import &#39;stdlib:Jobs&#39;
 
 worker Slow(n)
@@ -1145,19 +1146,19 @@ $ echo $?
 <div class="note"><p><strong>Single disk vs multi-machine quorum:</strong> <code>journal_path</code> survives a process crash on one host, not a dead disk. For multi-node durability and leader fencing across machines, <code>JobsCluster</code> (<span class="badge b-works">works today</span>) ships its own durable write-ahead log and a pluggable quorum log adapter that connects directly to <code>jyt_durable_log</code>.</p></div>
 
 <h2 id="across" data-doc-purpose="Distinguish local work from cross-machine coordination.">10. How do Jobs scale across machines?</h2>
-<p>Today, you have two building blocks that <span class="badge b-works">works today</span>: <code>stdlib:JobsRemote</code> forwards items to a named Job on a configured peer (returning <code>outcome_unknown</code> on a dropped reply), and <code>stdlib:JobsCluster</code> spreads leased, fenced, partitioned work across nodes backed by a durable write-ahead log or a pluggable quorum log like <code>jyt_durable_log</code>—paired with <code>Jobs.ensure_enqueued</code> and graceful <code>SIGTERM</code> drain. Automatic zero-code-change cluster promotion of plain <code>job Resize … end</code> blocks across admitted nodes is <span class="badge b-decided">decided and coming</span>. Head to <a href="jayotee-reference-distributed-and-clusters-6.html">Reference 6: Distributed Jayotee and clusters</a> for the full picture.</p>
+<p>Today, you have two building blocks that <span class="badge b-works">works today</span>: <code>stdlib:JobsRemote</code> forwards items to a named Job on a configured peer (returning <code>outcome_unknown</code> on a dropped reply), and <code>stdlib:JobsCluster</code> spreads leased, fenced, partitioned work across nodes backed by a durable write-ahead log or a pluggable quorum log like <code>jyt_durable_log</code>—paired with <code>Jobs.ensure_enqueued</code> and graceful <code>SIGTERM</code> drain. Automatic zero-code-change cluster promotion of plain <code>job Resize … end</code> blocks across admitted nodes is <span class="badge b-decided">decided and coming</span>. Head to <a href="jayotee-reference-distributed-and-clusters-6.html">Reference 6: Distributed JAyoTee and clusters</a> for the full picture.</p>
 
 <h2 id="sources" data-doc-purpose="Inspect the source references and background reading for this page.">11. Where do these measurements come from?</h2>
 <ul>
-<li>Every <span class="badge b-works">works today</span> snippet on this page is compiled and verified against Jayotee v0.99.617a by <code>doc_examples_check.rb</code>.</li>
+<li>Every <span class="badge b-works">works today</span> snippet on this page is compiled and verified against JAyoTee v0.99.617a by <code>doc_examples_check.rb</code>.</li>
 <li>Relative tool handoff costs in Section 1 come from <code>tradeoffs.jyt</code> (note 5); full quiet-host benchmarks live in <a href="jayotee-reference-performance-10.html#score">Reference 10</a> and the <a href="../jayotee-bench-scorecard.html">interactive scorecard</a>.</li>
 </ul>
 <h2 id="read-next" data-doc-purpose="Choose a related guide or reference to read next.">Where should I go next?</h2>
 <ul>
 <li><a href="jayotee-reference-actors-and-failure-4.html">Reference 4: Actors and failure</a> — stateful ownership, <code>await</code>, pooled supervisors, and crash containment.</li>
-<li><a href="jayotee-reference-distributed-and-clusters-6.html">Reference 6: Distributed Jayotee and clusters</a> — multi-node Transport Layer Security (TLS) links, remote monitors, and fenced horizontal Jobs.</li>
-<li><a href="jayotee-compiler-from-source-to-native-1.html">Compiler 1: How the Jayotee compiler turns source into native code</a> — worker specialization and unboxed scalar returns.</li>
-<li><a href="jayotee-decisions.html">Every Jayotee decision</a> — the rulings behind <code>L-LAN-77</code>, fail-fast attempts, and cost-relative scaling.</li>
+<li><a href="jayotee-reference-distributed-and-clusters-6.html">Reference 6: Distributed JAyoTee and clusters</a> — multi-node Transport Layer Security (TLS) links, remote monitors, and fenced horizontal Jobs.</li>
+<li><a href="jayotee-compiler-from-source-to-native-1.html">Compiler 1: How the JAyoTee compiler turns source into native code</a> — worker specialization and unboxed scalar returns.</li>
+<li><a href="jayotee-decisions.html">Every JAyoTee decision</a> — the rulings behind <code>L-LAN-77</code>, fail-fast attempts, and cost-relative scaling.</li>
 </ul>
 <section class="notes" id="notes" aria-labelledby="notes-h">
 <h2 id="notes-h" data-doc-purpose="Follow the evidence notes and qualifications attached to this page.">Notes</h2>

@@ -11,13 +11,13 @@
 <meta name="article-index-rank" content="04">
 <meta name="article-index-desc" content="Actors, compound state updates, asking and answering, non-blocking await, links, monitors, pooled supervisors, mailbox ceilings, 10 ms cooperative loop preemption, cross-worker timer stealing, and how one failure stays contained.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="icon" href="../assets/jayotee/favicon.ico">
-<link rel="apple-touch-icon" href="../assets/jayotee/apple-touch-icon.png">
-<meta property="og:image" content="https://www.jayteesf.com/assets/jayotee/jayotee-og-1200x630.png">
-<meta name="description" content="Jayotee v0.99.617a actors from your first counter to pooled supervision trees: zero-copy container send, bounded inline idle turns, 30-second turn budgets, 5-second graceful stop, compile-time refusal of blocking native calls inside actors, and 0.857 s million-actor scale.">
+<link rel="icon" href="../assets/jayotee/icon/favicon.ico">
+<link rel="apple-touch-icon" href="../assets/jayotee/icon/apple-touch-icon.png">
+<meta property="og:image" content="https://www.jayteesf.com/assets/jayotee/social/jayotee-1200x630.png">
+<meta name="description" content="JAyoTee v0.99.617a actors from your first counter to pooled supervision trees: zero-copy container send, bounded inline idle turns, 30-second turn budgets, 5-second graceful stop, compile-time refusal of blocking native calls inside actors, and 0.857 s million-actor scale.">
 <meta name="article-desc" content="Give long-lived state one actor owner, drop locks from your code, contain crashes inside a single turn, and scale supervision trees across a shared worker pool.">
-<meta name="article-index-title" content="Reference 4: Jayotee actors and failure">
-<title>Jayotee actors and failure</title>
+<meta name="article-index-title" content="Reference 4: JAyoTee actors and failure">
+<title>JAyoTee actors and failure</title>
 <style>
 :root{--bg:#f7f6f2;--ink:#17181c;--mid:#3a3d46;--muted:#5b5f6a;--line:#d3d0c8;--surface:#ffffff;--surface2:#efede7;
 --link:#1d4fb8;--acc:#1d4fb8;--acc-bg:#e7eefc;--good:#17703a;--good-bg:#e3f3e8;--warn:#875700;--warn-bg:#fcf1d6;--bad:#a8261d;--bad-bg:#fbe7e4;--violet:#5a3a9c;--violet-bg:#efe9fb;
@@ -100,14 +100,15 @@ svg .t-good{fill:var(--good)}svg .t-bad{fill:var(--bad)}svg .t-acc{fill:var(--ac
 sup>a[href^="#n"]{text-decoration:none;font-size:.75em;padding:0 .1em}
 </style>
 <link rel="stylesheet" href="jayotee-docs-navigation.css">
+<link rel="stylesheet" href="jayotee-brand-theme.css">
 </head>
 <body>
-<nav class="jayotee-docs-nav" aria-label="Jayotee documentation"><a class="jayotee-nav-brand" href="jayotee-docs-index.html" aria-label="Jayotee home"><picture><source srcset="../assets/jayotee/jayotee-wordmark-dark-1200.png" media="(prefers-color-scheme: dark)"><img src="../assets/jayotee/jayotee-wordmark-300.png" alt="Jayotee" height="28"></picture></a><a href="jayotee-docs-index.html">← Jayotee docs index</a><span aria-hidden="true">·</span><a href="jayotee-guide-start-here-first-steps-1.html">Start here: First steps (Guide 1)</a></nav>
+<nav class="jayotee-docs-nav" aria-label="JAyoTee documentation"><div class="jayotee-nav-group"><a class="jayotee-nav-brand" href="jayotee-docs-index.html" aria-label="JAyoTee home"><picture><source srcset="../assets/jayotee/wordmark/jayotee-lockup-dark.svg" media="(prefers-color-scheme: dark)"><img src="../assets/jayotee/wordmark/jayotee-lockup.svg" alt="JAyoTee" height="30"></picture></a><a href="jayotee-docs-index.html">← JAyoTee docs index</a><span aria-hidden="true">·</span><a href="jayotee-guide-start-here-first-steps-1.html">Start here: First steps (Guide 1)</a></div><div class="jayotee-nav-links"><a href="../packages/index.html">Packages</a><a class="jayotee-nav-kit" href="../jayotee/kit/index.html">Brand kit</a></div></nav>
 <div class="wrap">
 <p class="eyebrow">Reference 4 of 11 · toolchain v0.99.617a</p>
 <h1>Actors and failure: give state an owner, and let crashes stay small</h1>
 
-<nav class="youarehere" aria-label="Where this page sits in the Jayotee documentation">
+<nav class="youarehere" aria-label="Where this page sits in the JAyoTee documentation">
 <a href="jayotee-docs-index.html">Index</a>
 <a href="jayotee-reference-the-language-1.html">Reference 1: Language</a>
 <a href="jayotee-reference-modules-imports-exports-3.html">Reference 3: Modules</a>
@@ -118,7 +119,7 @@ sup>a[href^="#n"]{text-decoration:none;font-size:.75em;padding:0 .1em}
 <a href="jayotee-reference-values-memory-and-strings-9.html">Reference 9: Memory</a>
 </nav>
 
-<p class="lede">You've got state that has to outlive a single function call: a live visit counter, a shopping cart, an open socket, or a game room. The moment two callers touch that state at once, locks and shared variables start inviting race conditions. In Jayotee, you give that state to an <strong>actor</strong>—a tiny owner with a private mailbox. Nobody else can read or mutate its fields; callers send immutable messages, and if a handler crashes, <strong>only that actor stops</strong>.</p>
+<p class="lede">You've got state that has to outlive a single function call: a live visit counter, a shopping cart, an open socket, or a game room. The moment two callers touch that state at once, locks and shared variables start inviting race conditions. In JAyoTee, you give that state to an <strong>actor</strong>—a tiny owner with a private mailbox. Nobody else can read or mutate its fields; callers send immutable messages, and if a handler crashes, <strong>only that actor stops</strong>.</p>
 
 <div class="summary"><strong>What you can do by the end of this page</strong>
 Declare stateful actors with <code>set count += 1</code>, send large arrays and records without deep copies (zero-copy sharing and unique-owner moves), request replies with explicit timeouts via <code>Actor.call</code>, wait on sockets or pipes inside an actor with <code>await</code> without tying up a thread, cap runaway queues with <code>mailbox_ceiling</code>, rely on 10 ms cooperative loop preemption, 30-second turn budgets, 5-second graceful stop, compile-time refusal of blocking native calls inside actors, and build pooled <code>supervise</code> trees—all <span class="badge b-works">works today</span> in v0.99.617a.<sup><a href="#n1">1</a></sup> Not sure you need stateful ownership? Check <a href="jayotee-reference-workers-jobs-streams-5.html#choose">Actor, worker pool, Job, stream, or plain function?</a> first.</div>
@@ -169,7 +170,7 @@ $ echo $?
 
 <figure class="fig">
 <svg viewBox="0 0 320 398" role="img" aria-labelledby="d1t d1d">
-<title id="d1t">Anatomy of a Jayotee actor: mailbox, single-turn handler, and private state</title>
+<title id="d1t">Anatomy of a JAyoTee actor: mailbox, single-turn handler, and private state</title>
 <desc id="d1d">Multiple senders drop immutable messages like 'increment' into an actor's First-In First-Out (FIFO) mailbox without locks. One turn pops one message at a time and updates private state count += 1 with zero race conditions. Works today.</desc>
 <defs><marker id="ar1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="arrowhead"/></marker></defs>
 <rect x="6" y="6" width="308" height="386" rx="12" class="box2"/>
@@ -216,7 +217,7 @@ $ echo $?
 <div class="note"><strong>There are no dumb questions: why doesn't <code>set count += 1</code> lose updates under load?</strong><p>In a threaded language, reading <code>count</code>, adding <code>1</code>, and storing it back is three CPU steps another thread can slice right down the middle. Here, no other actor or thread can see <code>count</code>, and the scheduler never runs two turns of the same actor instance at the same time. Compound assignment (<code>set count += 1</code>, <code>-=</code>, <code>*=</code>, <code>/=</code>) <span class="badge b-works">works today</span> on actor <code>state</code> slots. Keep ordinary local variable updates written out as <code>set total = total + 1</code>—refusing compound <code>+=</code> on local <code>let</code> bindings (<a href="jayotee-decisions.html"><code>L-LAN-11</code></a>) is <span class="badge b-decided">decided and coming</span> so <code>+=</code> always signals persistent actor state.</p></div>
 
 <h2 id="words" data-doc-purpose="Look up the actor operations and vocabulary.">2. Which actor keywords and builtins do I write?</h2>
-<p>Every actor keyword below is built straight into Jayotee—no <code>import</code> needed—and compiles to native code through <code>jayotee file.jyt</code> and <code>jayotee build</code>.</p>
+<p>Every actor keyword below is built straight into JAyoTee—no <code>import</code> needed—and compiles to native code through <code>jayotee file.jyt</code> and <code>jayotee build</code>.</p>
 <div class="scroll"><table>
 <thead><tr><th>What you write</th><th>What it does</th><th>Status</th></tr></thead>
 <tbody>
@@ -265,7 +266,7 @@ $ echo $?
 <div class="note warn"><strong>Watch out: a timeout means "unknown", never "it didn't happen".</strong><p><code>Actor.call</code> returns a <code>Result</code> record (<code>ok</code>, <code>value</code>, <code>code</code>, <code>error</code>). When a call times out with <code>actor_call_timeout</code>, the caller stops waiting, <em>not</em> the message in the mailbox—<code>Bank</code> may already have subtracted <code>30</code> or may process it two milliseconds later. Carry an idempotency key if you plan to retry. Also remember: calling <code>Actor.call</code> <em>from inside another actor</em> immediately returns <code>actor_call_from_actor</code> so two actors can never deadlock waiting on each other. Actors talk to actors with <code>send</code>. (Up to 1,024 calls can wait concurrently before returning <code>actor_call_overloaded</code>; timeouts must be <code>1..3_600_000</code> ms.)</p></div>
 
 <h2 id="await" data-doc-purpose="Wait for I/O while keeping actor ownership explicit.">4. How does an actor wait for I/O without holding a thread?</h2>
-<p>If an actor blocked inside a socket read, it would tie up one of the few CPU worker threads. Instead, end the branch with <code>await handles, timeout_ms, tag</code>. That statement hands your handles to Jayotee's single event poller (<code>kqueue</code> on macOS, <code>epoll</code> on Linux, <code>poll</code> fallback) and <strong>finishes the current turn immediately</strong>.<sup><a href="#n6">6</a></sup> When bytes arrive—or the timeout expires—the poller drops a regular <code>{kind: 'io_completion', tag: …}</code> message into your mailbox. <span class="badge b-works">works today</span></p>
+<p>If an actor blocked inside a socket read, it would tie up one of the few CPU worker threads. Instead, end the branch with <code>await handles, timeout_ms, tag</code>. That statement hands your handles to JAyoTee's single event poller (<code>kqueue</code> on macOS, <code>epoll</code> on Linux, <code>poll</code> fallback) and <strong>finishes the current turn immediately</strong>.<sup><a href="#n6">6</a></sup> When bytes arrive—or the timeout expires—the poller drops a regular <code>{kind: 'io_completion', tag: …}</code> message into your mailbox. <span class="badge b-works">works today</span></p>
 
 <p class="runlabel">await_actor.jyt</p><pre data-example="runnable" data-file="await_actor.jyt"><code>import &#39;stdlib:Files&#39;
 import &#39;stdlib:Io&#39;
@@ -392,7 +393,7 @@ true
 $ echo $?
 0</code></pre>
 
-<p>Supervisors also run on Jayotee's M:N scheduler—multiplexing many green actors onto fewer Operating System (OS) threads—so watching a tree of children never burns an OS thread per supervisor:</p>
+<p>Supervisors also run on JAyoTee's M:N scheduler—multiplexing many green actors onto fewer Operating System (OS) threads—so watching a tree of children never burns an OS thread per supervisor:</p>
 <figure class="fig">
 <svg viewBox="0 0 320 386" role="img" aria-labelledby="d4t d4d">
 <title id="d4t">Pooled supervisor tree restarting a crashed child with restart-intensity bounds</title>
@@ -478,11 +479,11 @@ $ echo $?
 </tbody></table></div>
 
 <h2 id="failfast" data-doc-purpose="Understand failure containment and recovery boundaries.">6. What stops when code crashes or overflows its stack?</h2>
-<p>Jayotee follows Erlang's fail-fast rule: <strong>there's no <code>try</code> / <code>catch</code> / <code>rescue</code></strong>. Expected problems (missing files, invalid JavaScript Object Notation (JSON), network timeouts) return <code>Result</code> values from <code>stdlib:Result</code> so you check <code>.ok</code> explicitly. Unexpected bugs or <code>fail</code> statements abort only the unit of work where they happened—such as one Hypertext Transfer Protocol (HTTP) request or one actor turn—release every value that unit owned, and leave the rest of your process healthy. You don't write defensive catch blocks around every call. <span class="badge b-works">works today</span></p>
+<p>JAyoTee follows Erlang's fail-fast rule: <strong>there's no <code>try</code> / <code>catch</code> / <code>rescue</code></strong>. Expected problems (missing files, invalid JavaScript Object Notation (JSON), network timeouts) return <code>Result</code> values from <code>stdlib:Result</code> so you check <code>.ok</code> explicitly. Unexpected bugs or <code>fail</code> statements abort only the unit of work where they happened—such as one Hypertext Transfer Protocol (HTTP) request or one actor turn—release every value that unit owned, and leave the rest of your process healthy. You don't write defensive catch blocks around every call. <span class="badge b-works">works today</span></p>
 
 <figure class="fig">
 <svg viewBox="0 0 320 404" role="img" aria-labelledby="d3t d3d">
-<title id="d3t">Four failure containment boundaries inside one Jayotee process</title>
+<title id="d3t">Four failure containment boundaries inside one JAyoTee process</title>
 <desc id="d3d">Inside one OS process: 1. Web request crash returns HTTP 500 server_error to that client only; 2. Actor turn crash exits that actor only and notifies links, monitors, and supervisors; 3. Job attempt crash retries with backoff then writes a dead letter; 4. Uncaught main program crash exits the process with status 1. All four work today.</desc>
 <rect x="6" y="6" width="308" height="392" rx="12" class="box2"/>
 <text x="16" y="29" class="bold">Blast radius by unit</text>
@@ -513,7 +514,7 @@ $ echo $?
 </figure>
 
 <h3>Even infinite recursion stays inside its actor or Job</h3>
-<div class="note warn"><strong>Watch out for what you'd expect in C or Go:</strong><p>In C, runaway recursion segfaults the whole binary; in Go, blowing the stack limit tears down the runtime. In Jayotee, running out of stack is just another unit failure—it stops that one actor turn or Job attempt and leaves siblings untouched.<sup><a href="#n3">3</a></sup></p></div>
+<div class="note warn"><strong>Watch out for what you'd expect in C or Go:</strong><p>In C, runaway recursion segfaults the whole binary; in Go, blowing the stack limit tears down the runtime. In JAyoTee, running out of stack is just another unit failure—it stops that one actor turn or Job attempt and leaves siblings untouched.<sup><a href="#n3">3</a></sup></p></div>
 <div class="scroll"><table>
 <thead><tr><th>Where recursion hits the stack limit</th><th>What stops</th><th>What you observe</th><th>Status</th></tr></thead><tbody>
 <tr><td><code>program</code> block</td><td>the process</td><td><code>jayotee error: stack overflow</code>, exit status 1</td><td><span class="badge b-works">works today</span> Safepoint watermark and guard-page check (honoring OS stack limits on Linux glibc and musl).</td></tr>
@@ -675,7 +676,7 @@ $ echo $?
 </details>
 
 <h2 id="runs" data-doc-purpose="Read how actors share runtime threads.">7. How do a million actors share a few CPU threads?</h2>
-<p>An idle Jayotee actor doesn't own an OS thread and doesn't carry a call stack—it's a ~172-byte struct in Random-Access Memory (RAM) holding its state slots and a lock-free Multi-Producer, Single-Consumer (MPSC) mailbox that stores small payloads (up to 16 bytes) inline without per-message heap allocation. One worker thread per CPU core (you're free to override with <code>JAYOTEE_WORKERS=4</code>) drains runnable actors from a lock-free 4,096-slot local queue—plus a Last-In, First-Out (LIFO) run-next slot—steals half of a busy neighbor's queue when it's idle, steals due timed fibers from busy neighbors, and cooperatively preempts tight compute loops every 10 ms.</p>
+<p>An idle JAyoTee actor doesn't own an OS thread and doesn't carry a call stack—it's a ~172-byte struct in Random-Access Memory (RAM) holding its state slots and a lock-free Multi-Producer, Single-Consumer (MPSC) mailbox that stores small payloads (up to 16 bytes) inline without per-message heap allocation. One worker thread per CPU core (you're free to override with <code>JAYOTEE_WORKERS=4</code>) drains runnable actors from a lock-free 4,096-slot local queue—plus a Last-In, First-Out (LIFO) run-next slot—steals half of a busy neighbor's queue when it's idle, steals due timed fibers from busy neighbors, and cooperatively preempts tight compute loops every 10 ms.</p>
 
 <figure class="fig">
 <svg viewBox="0 0 320 416" role="img" aria-labelledby="d2t d2d">
@@ -713,7 +714,7 @@ $ echo $?
 <text x="26" y="361" class="small t-good">neighbors (zero cost when none wait)</text>
 <text x="26" y="382" class="small muted">spawn + supervise both run on this pool</text>
 </svg>
-<figcaption>Figure 4. Idle actors cost RAM only; active actors share one worker per core with zero-copy container send, reclaiming 64 KB fiber stacks, 10 ms preemption, 30-second turn budgets, and cross-worker timer stealing (<span class="badge b-works">works today</span> in v0.99.617a). Read <a href="jayotee-actors-million-actors-2.html">How Jayotee runs a million actors</a> for the deep-dive scheduler internals.</figcaption>
+<figcaption>Figure 4. Idle actors cost RAM only; active actors share one worker per core with zero-copy container send, reclaiming 64 KB fiber stacks, 10 ms preemption, 30-second turn budgets, and cross-worker timer stealing (<span class="badge b-works">works today</span> in v0.99.617a). Read <a href="jayotee-actors-million-actors-2.html">How JAyoTee runs a million actors</a> for the deep-dive scheduler internals.</figcaption>
 </figure>
 
 <div class="scroll"><table>
@@ -725,7 +726,7 @@ $ echo $?
 </tbody></table></div>
 
 <h2 id="messages" data-doc-purpose="Understand message sharing and copying costs.">8. What does sending a message cost in v0.99.617a?</h2>
-<p>Scalars, short 16-byte inline payloads, and large <code>Array</code> or <code>Record</code> messages all cross a mailbox in O(1) without deep copies (<span class="badge b-works">works today</span>): if the sender is the sole owner, Jayotee hands the pointer straight over with zero copies and zero atomic operations; if the sender keeps a reference too, Jayotee freezes the immutable container with atomic reference counting so both actors safely read the same memory. On top of that, sending to an idle pooled actor can run a short, bounded turn inline right on the caller's thread (up to depth 4, inside its own crash-isolation boundary) so hot request/reply pipelines skip thread wake-up hops, while Goose 2-instruction per-turn bump arenas reclaim scratch temporaries in a single pointer store:</p>
+<p>Scalars, short 16-byte inline payloads, and large <code>Array</code> or <code>Record</code> messages all cross a mailbox in O(1) without deep copies (<span class="badge b-works">works today</span>): if the sender is the sole owner, JAyoTee hands the pointer straight over with zero copies and zero atomic operations; if the sender keeps a reference too, JAyoTee freezes the immutable container with atomic reference counting so both actors safely read the same memory. On top of that, sending to an idle pooled actor can run a short, bounded turn inline right on the caller's thread (up to depth 4, inside its own crash-isolation boundary) so hot request/reply pipelines skip thread wake-up hops, while Goose 2-instruction per-turn bump arenas reclaim scratch temporaries in a single pointer store:</p>
 
 <figure class="fig">
 <svg viewBox="0 0 320 356" role="img" aria-labelledby="d5t d5d">
@@ -767,7 +768,7 @@ $ echo $?
 </tbody></table></div>
 
 <h2 id="next" data-doc-purpose="Read the mailbox, long-turn and stopping concerns.">9. What happens when senders outrun a mailbox, a turn runs long, or blocking C sneaks in?</h2>
-<p>What if ten fast producers hammer one slow actor, one actor enters an infinite loop, or someone accidentally calls a blocking C library function inside an actor? In v0.99.617a, Jayotee stops all three before they can wedge your process: <strong>Pony-style sender backpressure</strong> plus <strong>fail-fast <code>mailbox_ceiling</code></strong> cap memory, <strong>10 ms preemption + 30-second turn budgets + 5-second graceful stop</strong> bound CPU time and shutdown, and the compiler <strong>refuses blocking native C calls directly inside actors</strong>—all <span class="badge b-works">works today</span>!<sup><a href="#n5">5</a>,<a href="#n7">7</a>,<a href="#n8">8</a></sup></p>
+<p>What if ten fast producers hammer one slow actor, one actor enters an infinite loop, or someone accidentally calls a blocking C library function inside an actor? In v0.99.617a, JAyoTee stops all three before they can wedge your process: <strong>Pony-style sender backpressure</strong> plus <strong>fail-fast <code>mailbox_ceiling</code></strong> cap memory, <strong>10 ms preemption + 30-second turn budgets + 5-second graceful stop</strong> bound CPU time and shutdown, and the compiler <strong>refuses blocking native C calls directly inside actors</strong>—all <span class="badge b-works">works today</span>!<sup><a href="#n5">5</a>,<a href="#n7">7</a>,<a href="#n8">8</a></sup></p>
 
 <figure class="fig">
 <svg viewBox="0 0 320 358" role="img" aria-labelledby="d6t d6d">
@@ -823,7 +824,7 @@ $ echo $?
 0</code></pre>
 
 <div class="scroll"><table>
-<thead><tr><th>Guardrail</th><th>How Jayotee handles it</th><th>Status</th></tr></thead><tbody>
+<thead><tr><th>Guardrail</th><th>How JAyoTee handles it</th><th>Status</th></tr></thead><tbody>
 <tr><td>Fast senders outrunning a receiver</td><td>Scheduler pauses senders feeding an overloaded or unscheduled receiver until it takes a turn—zero dropped mail, no <code>try_send</code> boilerplate.</td><td><span class="badge b-works">works today</span></td></tr>
 <tr><td>Hard mailbox ceiling (<code>mailbox_ceiling: N</code>)</td><td>Default 1,048,576 messages (or custom <code>N &gt;= 1</code> on <code>spawn</code> / <code>supervise</code>). Checked on the receiver side at turn start so <code>send</code> pays zero lookup cost; past <code>N</code>, the receiver stops with <code>budget: mailbox_ceiling</code> and notifies monitors and supervisors.<sup><a href="#n7">7</a></sup></td><td><span class="badge b-works">works today</span></td></tr>
 <tr><td><strong>Long compute loops (10 ms preemption)</strong></td><td>A background monitor arms a safepoint flag after 10 ms (tunable via <code>JAYOTEE_PREEMPT_MS</code>); loops check it at strip-mined intervals and yield cleanly so sibling actors stay responsive without slowing tight loops down.</td><td><span class="badge b-works">works today</span></td></tr>
@@ -842,15 +843,15 @@ $ echo $?
 <h2 id="read-next" data-doc-purpose="Choose a related guide or reference to read next.">Where should I go next?</h2>
 <ul>
 <li><a href="jayotee-reference-workers-jobs-streams-5.html">Reference 5: Workers, Jobs and streams</a> — stateless parallel fan-out, receipts, retries, and ordered pipelines.</li>
-<li><a href="jayotee-reference-distributed-and-clusters-6.html">Reference 6: Distributed Jayotee and clusters</a> — sending to and monitoring actors across machines over TLS.</li>
-<li><a href="jayotee-actors-million-actors-2.html">Actors 2: How Jayotee runs a million actors</a> — the M:N work-stealing scheduler, per-turn failure state, and Goose turn arenas in pictures.</li>
-<li><a href="jayotee-decisions.html">Every Jayotee decision</a> — the full engineering ledger behind actors and supervision.</li>
+<li><a href="jayotee-reference-distributed-and-clusters-6.html">Reference 6: Distributed JAyoTee and clusters</a> — sending to and monitoring actors across machines over TLS.</li>
+<li><a href="jayotee-actors-million-actors-2.html">Actors 2: How JAyoTee runs a million actors</a> — the M:N work-stealing scheduler, per-turn failure state, and Goose turn arenas in pictures.</li>
+<li><a href="jayotee-decisions.html">Every JAyoTee decision</a> — the full engineering ledger behind actors and supervision.</li>
 </ul>
 <details><summary>Optional design history (earlier actor decision briefs)</summary>
-<p>These compact decision explainers record how Jayotee weighed alternative scheduler and mailbox designs against Erlang, Go, Pony, and Tokio:</p>
+<p>These compact decision explainers record how JAyoTee weighed alternative scheduler and mailbox designs against Erlang, Go, Pony, and Tokio:</p>
 <ul>
-<li><a href="jayotee-actors-design-1.html">Actors 1: Why an idle Jayotee actor fits in 172 bytes</a></li>
-<li><a href="jayotee-actors-mailbox-limits-3.html">Actors 3: Why Jayotee throttles fast senders and caps runaway mailboxes</a></li>
+<li><a href="jayotee-actors-design-1.html">Actors 1: Why an idle JAyoTee actor fits in 172 bytes</a></li>
+<li><a href="jayotee-actors-mailbox-limits-3.html">Actors 3: Why JAyoTee throttles fast senders and caps runaway mailboxes</a></li>
 </ul></details>
 <section class="notes" id="notes" aria-labelledby="notes-h">
 <h2 id="notes-h" data-doc-purpose="Follow the evidence notes and qualifications attached to this page.">Notes</h2>
