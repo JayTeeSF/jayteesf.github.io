@@ -104,11 +104,14 @@ class PackagesIndex
   end
 
   def package_directories
-    packages_dir
+    dirs = packages_dir
       .children
       .select(&:directory?)
       .reject { |path| path.basename.to_s.start_with?(".") }
-      .sort { |left, right| compare_paths(left.to_s, right.to_s) }
+    unless registry.empty?
+      dirs = dirs.select { |path| registry.key?(path.basename.to_s) }
+    end
+    dirs.sort { |left, right| compare_paths(left.to_s, right.to_s) }
   end
 
   def package_files(package_dir)
@@ -185,7 +188,7 @@ class PackagesIndex
       %(        <h2><code>#{html(package_name)}</code></h2>)
     ]
     if latest
-      lines << %(        <span class="ver-pill">v#{html(latest[:version])}</span>)
+      lines << %(        <span class="ver-pill">v#{html(latest[:version])} &middot; Apache-2.0</span>)
     end
     lines << "      </div>"
     lines << %(      <p class="pkg-cmd"><code>jayotee pkg add #{html(package_name)}</code></p>)
@@ -238,7 +241,7 @@ class PackagesIndex
       '  <meta charset="utf-8">',
       '  <meta name="viewport" content="width=device-width, initial-scale=1">',
       "  <title>JAyoTee Packages</title>",
-      '  <meta name="description" content="Official JAyoTee package registry index: 47 versioned jyt_* bundles with release manifests and SHA-256 verification.">',
+      %(  <meta name="description" content="Official JAyoTee package registry index: #{count} versioned Apache-2.0 jyt_* bundles with release manifests and SHA-256 verification.">),
       '  <link rel="icon" href="../assets/jayotee/icon/favicon.ico">',
       '  <link rel="apple-touch-icon" href="../assets/jayotee/icon/apple-touch-icon.png">',
       '  <meta property="og:title" content="JAyoTee Packages">',
@@ -446,6 +449,8 @@ class PackagesIndex
       '      <p class="lead">Versioned <code>jyt_*</code> packages for web servers, databases, native GUIs, mobile &amp; TV targets, compression, and tooling — each verified by SHA-256 manifest.</p>',
       '      <div class="hero-meta">',
       %(        <span><strong>#{count}</strong> packages</span>),
+      '        <span aria-hidden="true">&middot;</span>',
+      '        <span>Apache-2.0</span>',
       '        <span aria-hidden="true">&middot;</span>',
       '        <a href="registry-v1.json">registry-v1.json</a>',
       '        <span aria-hidden="true">&middot;</span>',
