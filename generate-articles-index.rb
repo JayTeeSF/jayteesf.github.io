@@ -239,7 +239,7 @@ class ArticlesIndex
       '  New here? Begin with <a href="heyon-guide-install-and-deploy.html">Install, Editor Setup &amp; Deploy Everywhere</a> or <a href="heyon-guide-start-here-first-steps-1.html">Start here: First steps (Guide 1)</a>,',
       '  or browse the <a href="heyon-docs-index.html">Heyon docs index</a>, <a href="../packages/index.html">packages</a>, and <a href="../heyon/kit/index.html">Slipstream brand kit</a>.',
       '  Earlier essays keep their original version context.',
-      '  The current release is v0.1.7 — see the <a href="../jayotee-bench-scorecard.html">dual-host benchmark scorecard</a> for Mac and Linux speed numbers.</p>',
+      '  The current release is v0.1.7 — see the <a href="../heyon-bench-scorecard.html">dual-host benchmark scorecard</a> for Mac and Linux speed numbers.</p>',
       *sections,
       "  <footer>&copy; 2014&ndash;2027 JayTeeSF. All rights reserved.</footer>",
       "</main>",
