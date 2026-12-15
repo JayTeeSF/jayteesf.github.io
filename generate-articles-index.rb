@@ -51,6 +51,7 @@ class ArticlesIndex
     Pathname.glob(articles_dir.join("*.html"))
       .reject { |path| path.basename.to_s == "index.html" }
       .reject { |path| path.basename.to_s.start_with?("DRAFT-") }
+      .reject { |path| path.read.include?('http-equiv="refresh"') }
       .sort_by { |path| path.basename.to_s }
   end
 
@@ -184,9 +185,9 @@ class ArticlesIndex
       "<head>",
       '<meta charset="utf-8">',
       '<meta name="viewport" content="width=device-width, initial-scale=1">',
-      '<link rel="icon" href="../assets/jayotee/icon/favicon.ico">',
-      '<link rel="apple-touch-icon" href="../assets/jayotee/icon/apple-touch-icon.png">',
-      '<meta property="og:image" content="https://www.jayteesf.com/assets/jayotee/social/jayotee-1200x630.png">',
+      '<link rel="icon" href="../assets/heyon/icon/favicon.ico">',
+      '<link rel="apple-touch-icon" href="../assets/heyon/icon/apple-touch-icon.png">',
+      '<meta property="og:image" content="https://www.jayteesf.com/assets/heyon/heyon-coyote-256.png">',
       "<title>Articles — JayTeeSF</title>",
       "<style>",
       "  :root {",
@@ -234,11 +235,11 @@ class ArticlesIndex
       "<main>",
       '  <a class="home" href="../index.html">&larr; www.jayteesf.com</a>',
       "  <h1>Articles</h1>",
-      '  <p class="sub">Guides, language references, compiler explanations, and design decisions for JAyoTee (rhymes with coyote).',
-      '  New here? Begin with <a href="jayotee-guide-install-and-deploy.html">Install, Editor Setup &amp; Deploy Everywhere</a> or <a href="jayotee-guide-start-here-first-steps-1.html">Start here: First steps (Guide 1)</a>,',
-      '  or browse the <a href="jayotee-docs-index.html">JAyoTee docs index</a>, <a href="../packages/index.html">47 packages</a>, and <a href="../jayotee/kit/index.html">Slipstream brand kit</a>.',
+      '  <p class="sub">Guides, language references, compiler explanations, and design decisions for Heyon — <em>Many threads. One language. Woven for clarity. Built for speed.</em>',
+      '  New here? Begin with <a href="heyon-guide-install-and-deploy.html">Install, Editor Setup &amp; Deploy Everywhere</a> or <a href="heyon-guide-start-here-first-steps-1.html">Start here: First steps (Guide 1)</a>,',
+      '  or browse the <a href="heyon-docs-index.html">Heyon docs index</a>, <a href="../packages/index.html">packages</a>, and <a href="../heyon/kit/index.html">Slipstream brand kit</a>.',
       '  Earlier essays keep their original version context.',
-      '  The current release is v0.1.4 — see the <a href="../jayotee-bench-scorecard.html">dual-host benchmark scorecard</a> for Mac and Linux speed numbers.</p>',
+      '  The current release is v0.1.7 — see the <a href="../jayotee-bench-scorecard.html">dual-host benchmark scorecard</a> for Mac and Linux speed numbers.</p>',
       *sections,
       "  <footer>&copy; 2014&ndash;2027 JayTeeSF. All rights reserved.</footer>",
       "</main>",
