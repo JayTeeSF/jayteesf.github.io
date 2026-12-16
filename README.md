@@ -3,30 +3,21 @@ jayteesf.github.io
 
 about JayTeeSF
 
-Hey documentation catalogue
----------------------------
+Heyon documentation, packages, and benchmarks
+---------------------------------------------
 
-The topic catalogue is `articles/hey-docs-index.html`, and the starting guide for
-learning Hey is `articles/hey-guide-start-here-first-steps-1.html`. Each Hey page owns
-its `article-date` (`YYYY-MM`), `hey-docs-group`, `hey-docs-title`, `hey-docs-purpose`
-and `hey-docs-rank` metadata (dates belong inside articles, never in article URLs). Each H2 owns a stable `id` and a short `data-doc-purpose`; keep the ID
-when changing a heading so existing links continue to work. There is no separate
-list of section headings to synchronize.
+Heyon language documentation, packages, brand kit, and release-specific
+benchmark scorecards are maintained in the private `JayTeeSF/heyon-dev`
+repository and served at https://www.heyon.dev/:
 
-After editing a Hey page, regenerate and check the catalogue, validate the HTML,
-then regenerate the general articles listing:
+- Documentation index: https://www.heyon.dev/articles/heyon-docs-index.html
+- Packages & registry: https://www.heyon.dev/packages/
+- Release benchmarks:  https://www.heyon.dev/benchmarks/releases/
 
-    hey generate-hey-docs-index.hey
-    hey generate-hey-docs-index.hey --check
-    hey test/check-hey-docs-index.hey
-    hey validate-html.hey index.html articles/*.html
-    hey generate-articles-index.hey
-
-These Hey generators use only the Hey standard library. The catalogue remains
-usable without JavaScript; its small search enhancement runs entirely locally.
-The two Functions pages are current companions. Use the `history` group for
-earlier, version-scoped essays. The shared `articles/hey-docs-navigation.css`
-styles each page's return link to the docs index.
+This repository retains only minimal compatibility redirect stubs for prior
+public URLs (`heyon-bench-scorecard.html`, `heyon-bench-scorecard-0.1.7.html`,
+`packages/index.html`, and `articles/heyon-*.html`). Do not add Heyon pages,
+benchmarks, or packages back to this personal-site repository.
 
 Medley and Solitaire usage statistics
 -----------------------
@@ -71,21 +62,3 @@ Tools for Image Selection:
 Canva: https://www.canva.com - Offers a free tier with templates and easy access to free images. Useful for designing and customizing visuals.
 Adobe Spark: https://spark.adobe.com - A tool for creating social graphics, web pages, and short videos, which can help in finding suitable images and enhancing their appearance.
 These tools allow you to quickly search for images based on keywords and customize them to fit your website’s aesthetic.
-
-
-
-Hey scripts
------------
-
-Run the site's Hey scripts directly with `hey`, from the repo root:
-
-    hey generate-hey-docs-index.hey             # rewrites articles/hey-docs-index.html
-    hey test/check-hey-docs-index.hey           # checks catalogue & section links
-    hey validate-html.hey index.html articles/*.html
-    hey generate-articles-index.hey             # rewrites articles/index.html
-    hey generate-packages-index.hey --workers 1 # rewrites packages/index.html
-
-`hey` compiles each script once into the content-addressed run cache and runs
-subsequent invocations directly as cached native binaries (`generate-articles-index.rb`
-and `generate-packages-index.rb` are retained alongside their `.hey` counterparts
-for the side-by-side scripting benchmark in `articles/hey-command-line-scripting.html`).
